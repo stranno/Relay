@@ -1,8 +1,8 @@
-# Relay — v0.1.5 (development preview)
+# Relay — v0.1.6 (development preview)
 
 Relay is an independent, text-first Android and Android TV media browser for files available to your own Telegram account. No metadata service, Firebase, analytics, cover art or proprietary app credentials. Use only material you are authorized to access.
 
-**Status:** individual and raw split files play on a phone in user testing; QR-first login without manual API entry was confirmed in v0.1.2. v0.1.3 expands the diagnostic overlay; v0.1.4 clarifies updater errors and nightly publication requirements. The nightly is reachable in user testing; APKs from successive builds have reported different signing certificates. v0.1.5 enforces a pinned certificate before publishing; the new workflow still requires live validation. Android TV behavior still requires validation. The development environment has no Android SDK.
+**Status:** individual and raw split files play on a phone in user testing; QR-first login without manual API entry was confirmed in v0.1.2. v0.1.3 expands the diagnostic overlay; v0.1.4 clarifies updater errors and nightly publication requirements. The nightly is reachable in user testing; APKs from successive builds have reported different signing certificates. v0.1.5 enforces a pinned certificate before publishing; the new workflow still requires live validation. v0.1.6 adds optional cross-device history via Saved Messages; live synchronization and Android TV behavior still require validation. The development environment has no Android SDK.
 
 ## Design
 
@@ -10,7 +10,7 @@ Relay is an independent, text-first Android and Android TV media browser for fil
 - TDLib official upstream Java/JNI API, via pinned community-built `io.github.tdlib-android:core:0.1.4` (no KTX wrapper). Minimum Android 8 (API 26), ARM32/ARM64/x86/x86-64 builds plus universal.
 - A standalone JVM core: `PieceMap`, `VirtualMedia.readAt` and `RangeReader`. Physical slices can omit container headers; the initial catalog supports raw splits only. No assembly of a complete file in memory or on disk.
 - Media3 1.6.1 progressive source with custom `DataSource`. Reads are limited to 64 KiB, TDLib requests up to 16 MiB per window, Media3 compressed sample buffer target 24 MiB (not a hard RAM cap). Direct reading from TDLib's local file, not a second application-level cache.
-- Normal Android PlayerView controls for touch and remote. Resume position in local private preferences. Diagnostic overlay (DBG or MENU key) reports codec, decoder, frame rate, bitrate, dropped frames, sampled PSS/peak, RX throughput, read part, physical file/byte, allocated TDLib storage and rebuffering statistics.
+- Normal Android PlayerView controls for touch and remote. Resume and recent playback history in private local preferences, with opt-in Telegram synchronization. Diagnostic overlay (DBG or MENU key) reports codec, decoder, frame rate, bitrate, dropped frames, sampled PSS/peak, RX throughput, read part, physical file/byte, allocated TDLib storage and rebuffering statistics.
 
 ## Build on GitHub (no credentials in the repository)
 
@@ -78,7 +78,15 @@ Relay selects a compatible ABI, downloads to a private cache, verifies declared 
 2. Relay automatically requests a login QR on a fresh setup. Scan it using the official Telegram app on a second device (Settings → Devices → Link Desktop Device). The QR is refreshed when TDLib supplies a new link. To use the phone number on the same device, choose `Use phone number instead` and confirm cancellation of the pending unauthenticated QR session; Relay restarts in phone mode. This only resets the local pending login instance, not a ready account session. Two-step password and basic email prompts are present. No password is persisted by Relay. The TDLib DB key is random and stored in app-private preferences; this is not a hardware-backed security guarantee.
 3. Pick a chat or channel from the main chat list. If it is a forum, choose its topic (first 100 topics in this version). `Scan older` loads up to five history pages and groups files in the loaded history; `Search` filters the loaded catalog only. `More chats` requests additional main-list chats. Archives/folders are not yet browsable.
 4. Select a media file to play. Binary parts must be named `Movie.mkv.001`, `Movie.mkv.002`, etc. Grouping rejects gaps or duplicate part numbers that can be detected; it cannot detect an absent trailing volume or a differently named release. It prompts before playing a numbered group. RAR/7z/ZIP are not treated as raw video parts.
-5. Tap the video for controls, or use the TV remote. `DBG` (or MENU key) displays diagnostic information. Resume state is saved when leaving the player.
+5. Tap the video for controls, or use the TV remote. `DBG` (or MENU key) displays diagnostic information. Resume state is saved every 30 seconds during playback and when leaving the player.
+
+## Playback history and device synchronization (experimental)
+
+- Open **History** in the chat list and choose **Enable sync** on each device logged into the same Telegram account. Without this opt-in, history remains local. The history dialog lists the 100 most recent entries; it is not yet a playable library.
+- Relay uses a versioned UTF-8 JSON document named `relay-history-<device-id>.json` in the user's own **Saved Messages**, with the exact caption `RelayHistoryV1 <device-id>`. Each installation owns its document and normally edits it instead of creating a message for every playback event. Documents contain filenames, hashed media identities, positions, durations, completion flags and timestamps. No media bytes, authentication tokens or credentials are included. Saved Messages are Telegram cloud storage, not end-to-end-encrypted secret chats. Disabling sync stops network synchronization; it does not erase previously uploaded files or local history.
+- Media identity is based on the chat ID plus ordered message IDs and physical sizes, rather than TDLib's device-local file IDs. Reposts are separate entries. Existing local resume positions remain usable and enter portable history after subsequent playback.
+- Progress is checkpointed locally every 30 seconds, on player exit and completion. Cloud synchronization is attempted at startup/foreground return, TDLib reconnection, before playback (up to two seconds' wait), every two minutes during playback and on exit. **History → Sync now** retries manually. Pending changes are kept locally; Android may suspend or kill the process, so immediate upload on shutdown cannot be guaranteed. A slow sync never seeks a video already playing.
+- Each installation retains up to 2,000 recent distinct media entries; merge uses the newest timestamp per media (including rewinds/completion), with a deterministic tie-break. Device clocks must be reasonably synchronized. The cloud scan is bounded to 32 other installations and 10 search pages; large or corrupted documents are ignored. First-time upload/search-index delays may produce duplicate snapshots; Relay does not automatically delete any Saved Messages. This is a developmental feature and live TDLib document upload, editing, search and cross-device resumption still need testing.
 
 ## Playback diagnostics (DBG)
 
@@ -98,7 +106,7 @@ Recommended first physical tests: single small self-owned MP4; binary split of t
 
 ## Known limitations / next gates
 
-- v0.1.5 Android build and APK signing enforcement have not been executed with Android Build Tools in this environment. QR-first login and raw multipart playback work in user phone tests; the in-app updater, Android TV, cross-part seeks and low-RAM performance still need systematic device testing. No claim of production readiness.
+- v0.1.6 Android build, cloud history synchronization and v0.1.5 APK signing enforcement have not been executed with Android Build Tools in this environment. QR-first login and raw multipart playback work in user phone tests; the in-app updater, Android TV, cross-part seeks and low-RAM performance still need systematic device testing. No claim of production readiness.
 - Only one playback session, one active TDLib file request, no cross-part prefetch, no throughput-adaptive scheduling. Buffer target is not a strict memory limit.
 - TDLib manages the on-disk file cache. A finite download request does **not** imply a bounded total disk footprint; prior ranges may be retained. No eviction or low-storage guarantee yet. Stop cancels active downloads; clean storage using Android app management if needed (clear data also deletes the login).
 - No FFmpeg audio extension yet, so codec support depends on Media3 and device decoders. No mpv, external HTTP, RAR/7z/ZIP parsing, advanced gestures, incremental persistent catalog or global search yet.

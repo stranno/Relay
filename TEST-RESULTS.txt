@@ -10,10 +10,15 @@ PASS premature physical EOF is error, not virtual EOF
 PASS closed stream rejects reads
 PASS RX rate, session average, reset and unavailable counters
 PASS rebuffer metrics exclude startup, seeks and paused buffering
-12 checks passed
+PASS portable history identity ignores TDLib file IDs and preserves part order
+PASS history merges independent files, rewinds and completion
+PASS history merge has deterministic conflict resolution
+15 checks passed
 
 Signing workflow checks:
 PASS Bash syntax and workflow YAML parsing.
 PASS real temporary JKS: export certificate and calculate SHA-256; normalize colon-separated uppercase pin; reject mismatched pin.
 PASS simulated apksigner: matching APKs accepted, unexpected signer replaced and checked, manifest includes verified certificate and five assets.
 Android SDK Build Tools are not available here. Real APK signing, Android compilation, live GitHub publication and in-app update remain unverified.
+
+0.1.6: JVM core tests executed successfully. Android compilation and TDLib Saved Messages integration (search, upload, edit, reconnect, cross-device playback) are not executed in this environment. Previous signing checks above are inherited from 0.1.5.

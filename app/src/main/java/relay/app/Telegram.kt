@@ -18,8 +18,19 @@ import android.util.Base64
 object Telegram {
     @Volatile private var native: Client? = null
     fun isReady() = native != null && auth is TdApi.AuthorizationStateReady
+    @Volatile var accountId: Long = 0; private set
     @Volatile var auth: TdApi.AuthorizationState? = null; private set
     @Volatile var authError: String? = null; private set
+    private val sentMessages = java.util.concurrent.ConcurrentHashMap<Pair<Long,Long>, Boolean>()
+    fun awaitMessageSent(oldId: Long, chat: Long) {
+        val key = chat to oldId
+        val end = System.nanoTime() + 12_000_000_000L
+        while (System.nanoTime() < end) {
+            sentMessages.remove(key)?.let { check(it) { "History upload failed" }; return }
+            Thread.sleep(100)
+        }
+        throw IOException("History upload not confirmed yet")
+    }
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
     fun observe(listener: () -> Unit) { listeners.add(listener) }
     fun remove(listener: () -> Unit) { listeners.remove(listener) }
@@ -37,8 +48,18 @@ object Telegram {
         Client.execute(TdApi.SetLogVerbosityLevel(0))
         auth = null; authError = null
         val client = Client.create({ obj ->
+            if (obj is TdApi.UpdateMessageSendSucceeded || obj is TdApi.UpdateMessageSendFailed) {
+                if(sentMessages.size > 64) sentMessages.clear()
+                when(obj) {
+                    is TdApi.UpdateMessageSendSucceeded -> sentMessages[obj.message.chatId to obj.oldMessageId] = true
+                    is TdApi.UpdateMessageSendFailed -> sentMessages[obj.message.chatId to obj.oldMessageId] = false
+                }
+            }
+            if (obj is TdApi.UpdateConnectionState && obj.state is TdApi.ConnectionStateReady && accountId != 0L) HistorySync.request(app)
             if (obj is TdApi.UpdateAuthorizationState) {
                 auth = obj.authorizationState; authError = null
+                if (auth !is TdApi.AuthorizationStateReady) accountId = 0
+                else send(TdApi.GetMe()) { me -> if (me is TdApi.User && isReady()) { accountId = me.id; HistorySync.request(app) } }
                 if (auth is TdApi.AuthorizationStateClosed) native = null
                 notifyAuth()
             }
@@ -120,7 +141,7 @@ object Telegram {
             else -> return null
         }
         if (file.size <= 0 || name.isBlank()) return null
-        return RemoteFile(file.id, name, file.size, scope)
+        return RemoteFile(file.id, name, file.size, scope, message.id)
     }
 }
 class TdException(val code: Int, message: String): IOException("TDLib $code: $message")

@@ -84,5 +84,30 @@ fun main() {
         r.update(7000, false, true, false, true); r.update(8000, false, true, false, false)
         check(r.count == 2 && r.totalMs(9000) == 2000L)
     }
+    test("portable history identity ignores TDLib file IDs and preserves part order") {
+        val k = historyKey(-1001,listOf(100L,200L),listOf(4000L,2000L))
+        check(k != null && k.length == 64)
+        check(k == historyKey(-1001,listOf(100L,200L),listOf(4000L,2000L)))
+        check(k != historyKey(-1001,listOf(200L,100L),listOf(2000L,4000L)))
+        check(k != historyKey(-1002,listOf(100L,200L),listOf(4000L,2000L)))
+        check(historyKey(-1001,listOf(0L),listOf(100L)) == null)
+    }
+    test("history merges independent files, rewinds and completion") {
+        val a = HistoryRecord("a","A",90000,120000,1000,"device-a",false)
+        val b = a.copy(position=20000,updated=2000,device="device-b")
+        val c = a.copy(key="b",name="B")
+        val ended = b.copy(position=0,updated=3000,completed=true)
+        check(mergeHistory(listOf(a,c),listOf(b)).toSet() == setOf(b,c))
+        check(mergeHistory(listOf(b),listOf(ended)).single() == ended)
+        check(mergeHistory(listOf(ended),listOf(b)) == mergeHistory(listOf(b),listOf(ended)))
+        check(mergeHistory(listOf(a,c),listOf(b),limit=1).single() == b)
+    }
+    test("history merge has deterministic conflict resolution") {
+        val a = HistoryRecord("a","A",1,100,1000,"a",false)
+        val b = a.copy(device="b",position=0)
+        check(mergeHistory(listOf(a),listOf(b)) == mergeHistory(listOf(b),listOf(a)))
+        check(mergeHistory(listOf(a,b)).single() == b)
+        check(mergeHistory(listOf(a,a)).single() == a)
+    }
     println("$passed checks passed")
 }

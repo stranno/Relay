@@ -23,6 +23,7 @@ import org.drinkless.tdlib.TdApi
 import relay.core.Catalog
 import relay.core.MediaEntry
 import relay.core.RemoteFile
+import relay.core.historyKey
 import java.util.concurrent.Executors
 import java.util.Locale
 
@@ -253,7 +254,7 @@ class MainActivity : Activity() {
     private fun showChats(refresh: Boolean = false) {
         screen = "chats"; clear("RELAY / chats", "${chats.size} chats · Main list")
         action("Refresh") { showChats(true) }; action("More chats") { chatLimit += 100; showChats(true) }
-        action("Updates") { updater.menu() }
+        action("History") { historyMenu() }; action("Updates") { updater.menu() }
         action("Logout") { AlertDialog.Builder(this).setMessage("Log out of this Telegram session?").setNegativeButton("Cancel",null).setPositiveButton("Logout") { _,_ -> Telegram.authorize(TdApi.LogOut()) }.show() }
         rows(body,chats.map { c -> Row(c.title) { openChat(c) } })
         if(refresh) task({ Telegram.chats(chatLimit) }) { chats = it; showChats() }
@@ -306,11 +307,35 @@ class MainActivity : Activity() {
         if(e.issue != null) { status.text = e.issue; return }
         fun play() {
             val intent = Intent(this,PlayerActivity::class.java).apply {
-                putExtra("name",e.name); putExtra("ids",e.files.map { it.id }.toIntArray()); putExtra("sizes",e.files.map { it.size }.toLongArray()); putExtra("scope",e.files.first().scope)
-            }; startActivity(intent)
+                putExtra("historyKey",historyKey(chat?.id ?: 0L,e.files.map { it.messageId },e.files.map { it.size })); putExtra("name",e.name); putExtra("ids",e.files.map { it.id }.toIntArray()); putExtra("sizes",e.files.map { it.size }.toLongArray()); putExtra("scope",e.files.first().scope)
+            }
+            val current = token
+            if(HistorySync.enabled(this)) status.text = "Checking shared progress…"
+            HistorySync.beforePlayback(this) {
+                if(!isFinishing && !isDestroyed && token == current) startActivity(intent)
+            }
         }
         if(e.multipart) AlertDialog.Builder(this).setTitle(e.name).setMessage("${e.files.size} contiguous numbered parts found. A missing final volume cannot be detected from names alone. Play these parts?").setNegativeButton("Cancel",null).setPositiveButton("Play") { _,_ -> play() }.show() else play()
     }
+    private fun historyMenu() {
+        if (Telegram.accountId == 0L) { status.text = "Waiting for account information"; return }
+        val records = HistorySync.entries(this)
+        val enabled = HistorySync.enabled(this)
+        val labels = records.take(100).map { r ->
+            val mins = r.position / 60000; val seconds = r.position / 1000 % 60
+            "${r.name}\n${if (r.completed) "Completed" else String.format(Locale.ROOT,"%d:%02d",mins,seconds)}"
+        }
+        AlertDialog.Builder(this).setTitle("History / ${if(enabled) HistorySync.status else "Local only"}")
+            .setItems(labels.toTypedArray()) { _,_ -> }
+            .setNeutralButton(if(enabled) "Disable sync" else "Enable sync") { _,_ ->
+                if(enabled) HistorySync.enable(this,false)
+                else AlertDialog.Builder(this).setTitle("Sync via Saved Messages?")
+                    .setMessage("Relay will upload filenames and playback positions to your Telegram Saved Messages as one JSON document per device. This is Telegram cloud storage, not a secret chat. No account tokens or video contents are included. Disabling sync does not delete existing documents.")
+                    .setNegativeButton("Cancel",null).setPositiveButton("Enable") { _,_ -> HistorySync.enable(this,true) }.show()
+            }.setPositiveButton(if(enabled) "Sync now" else "Close") { _,_ -> if(enabled) { HistorySync.request(this); status.text = "History sync requested" } }
+            .show()
+    }
+    override fun onResume() { super.onResume(); HistorySync.request(this) }
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig); if(busy) return; when(screen) { "files" -> showFiles(); "topics" -> showTopics(); "chats" -> showChats(); "auth" -> if (Telegram.auth is TdApi.AuthorizationStateWaitOtherDeviceConfirmation) renderAuth() }
     }

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.6 — Cross-device playback history (experimental)
+
+- Add portable media identities based on chat/message IDs and ordered volume sizes. Preserve legacy local resume fallback.
+- Checkpoint local progress during playback and on exit/completion; add a recent History dialog.
+- Add opt-in Saved Messages synchronization using versioned JSON documents per installation and per-entry last-write-wins merge. Keep pending local changes, retry on foreground and connection recovery, and bound the pre-play sync wait.
+- Do not change streaming buffers, Media3, QR login, APK signing or updater. 15 standalone core checks passed; Android build and real cross-device synchronization remain unverified.
+
 ## 0.1.5 — Persistent signing enforcement
 
 - Require the local certificate SHA-256 pin for nightly publication.

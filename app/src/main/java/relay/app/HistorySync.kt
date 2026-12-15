@@ -1,0 +1,162 @@
+package relay.app
+
+import android.content.Context
+import org.drinkless.tdlib.TdApi
+import org.json.JSONArray
+import org.json.JSONObject
+import relay.core.HistoryRecord
+import relay.core.mergeHistory
+import java.io.File
+import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** Opt-in, local-first history. Only writes to the authenticated user's Saved Messages. */
+object HistorySync {
+    private const val MARKER = "RelayHistoryV1"
+    private const val MAX_BYTES = 2 * 1024 * 1024
+    private const val MAX_DEVICES = 32
+    private val worker = Executors.newSingleThreadExecutor()
+    private val running = AtomicBoolean(false)
+    private val again = AtomicBoolean(false)
+    @Volatile var status = "Not synchronized"; private set
+    private fun prefs(c: Context, account: Long) = c.getSharedPreferences("relay-history-$account", Context.MODE_PRIVATE)
+    @Synchronized private fun device(c: Context): String {
+        val p = c.getSharedPreferences("relay-history-device", Context.MODE_PRIVATE)
+        return p.getString("id",null) ?: UUID.randomUUID().toString().also { check(p.edit().putString("id",it).commit()) }
+    }
+    fun enabled(c: Context): Boolean = Telegram.accountId.let { it != 0L && prefs(c,it).getBoolean("enabled",false) }
+    fun enable(c: Context, value: Boolean) {
+        val account = Telegram.accountId; if (account == 0L) return
+        prefs(c,account).edit().putBoolean("enabled",value).apply()
+        if(value) request(c) else status = "Disabled"
+    }
+    private fun decode(json: String, expectedDevice: String? = null): List<HistoryRecord> {
+        require(json.toByteArray(Charsets.UTF_8).size <= MAX_BYTES)
+        val root = JSONObject(json); require(root.getInt("version") == 1)
+        if(expectedDevice != null) require(root.getString("device") == expectedDevice)
+        val a = root.getJSONArray("entries"); require(a.length() <= 2000)
+        return (0 until a.length()).map { i ->
+            val o = a.getJSONObject(i)
+            HistoryRecord(o.getString("key"),o.getString("name"),o.getLong("position"),o.getLong("duration"),o.getLong("updated"),o.getString("device"),o.getBoolean("completed")).also {
+                require(it.key.matches(Regex("[a-f0-9]{64}")) && it.name.length <= 512 && it.position >= 0 && it.duration >= 0 && it.updated > 0 && it.device.matches(Regex("[a-f0-9-]{36}")))
+                if(expectedDevice != null) require(it.device == expectedDevice)
+            }
+        }
+    }
+    private fun encode(records: Collection<HistoryRecord>, device: String): String {
+        val a = JSONArray()
+        records.forEach { r -> a.put(JSONObject().put("key",r.key).put("name",r.name).put("position",r.position).put("duration",r.duration).put("updated",r.updated).put("device",r.device).put("completed",r.completed)) }
+        return JSONObject().put("version",1).put("device",device).put("entries",a).toString()
+    }
+    private fun read(c: Context, account: Long, slot: String): List<HistoryRecord> = prefs(c,account).getString(slot,null)?.let { runCatching { decode(it) }.getOrDefault(emptyList()) } ?: emptyList()
+    @Synchronized fun entries(c: Context): List<HistoryRecord> {
+        val a = Telegram.accountId; if(a == 0L) return emptyList()
+        return mergeHistory(read(c,a,"own"),read(c,a,"merged"))
+    }
+    fun position(c: Context, key: String): Long? = entries(c).firstOrNull { it.key == key }?.let { if(it.completed) 0L else it.position }
+    @Synchronized fun record(c: Context, key: String, name: String, position: Long, duration: Long, completed: Boolean) {
+        val a = Telegram.accountId; if(a == 0L || !Telegram.isReady()) return
+        val id = device(c); val old = read(c,a,"own"); val merged = read(c,a,"merged")
+        val r = HistoryRecord(key,name.take(512),position.coerceAtLeast(0),duration.coerceAtLeast(0),System.currentTimeMillis(),id,completed)
+        prefs(c,a).edit().putString("own",encode(mergeHistory(old,listOf(r)),id)).putString("merged",encode(mergeHistory(merged,listOf(r)),id)).apply()
+    }
+    fun request(context: Context) {
+        val c = context.applicationContext
+        if (!enabled(c) || !Telegram.isReady()) return
+        if (!running.compareAndSet(false,true)) { again.set(true); return }
+        worker.execute {
+            try {
+                do {
+                    again.set(false)
+                    val a = Telegram.accountId
+                    if(a == 0L || !enabled(c)) break
+                    status = "Synchronizing…"
+                    try { sync(c,a); status = "Synchronized" } catch(e: Exception) { status = "Pending: ${e.javaClass.simpleName}" }
+                } while(again.get())
+            } finally { running.set(false); if(again.getAndSet(false)) request(c) }
+        }
+    }
+    /** Give cloud progress a short chance to arrive, without ever blocking playback on Telegram. */
+    fun beforePlayback(context: Context, done: () -> Unit) {
+        if(!enabled(context)) { done(); return }
+        request(context)
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        val deadline = android.os.SystemClock.elapsedRealtime() + 2000
+        handler.post(object: Runnable {
+            override fun run() {
+                if(!running.get() || android.os.SystemClock.elapsedRealtime() >= deadline) done()
+                else handler.postDelayed(this,100)
+            }
+        })
+    }
+    private fun checkAccount(c: Context, a: Long) { check(Telegram.isReady() && Telegram.accountId == a && enabled(c)) { "Account changed or sync disabled" } }
+    private fun sync(c: Context, a: Long) {
+        checkAccount(c,a)
+        val chat = (Telegram.call(TdApi.CreatePrivateChat(a,false)) as TdApi.Chat).id
+        val id = device(c); val snapshots = linkedMapOf<String,TdApi.Message>(); var from = 0L
+        // Search by exact protocol marker and then validate the entire caption. Never touch unrelated messages.
+        for (pageIndex in 0 until 10) {
+            checkAccount(c,a)
+            val q = TdApi.SearchChatMessages().apply { chatId = chat; query = MARKER; fromMessageId = from; offset = 0; limit = 100; filter = TdApi.SearchMessagesFilterDocument() }
+            val page = Telegram.call(q) as TdApi.FoundChatMessages
+            for(m in page.messages) {
+                val doc = m.content as? TdApi.MessageDocument ?: continue
+                val caption = doc.caption.text
+                val owner = caption.removePrefix("$MARKER ")
+                if(caption != "$MARKER $owner" || !owner.matches(Regex("[a-f0-9-]{36}")) || doc.document.fileName != "relay-history-$owner.json" || doc.document.document.size !in 1L..MAX_BYTES.toLong()) continue
+                if(m.sendingState != null) continue
+                if (snapshots.size < MAX_DEVICES || owner == id) snapshots.putIfAbsent(owner,m)
+            }
+            val next = page.nextFromMessageId
+            if(next == 0L || next == from) break
+            from = next
+        }
+        var incoming = emptyList<HistoryRecord>()
+        for((owner,m) in snapshots) {
+            checkAccount(c,a)
+            val doc = (m.content as TdApi.MessageDocument).document.document
+            val file = Telegram.call(TdApi.DownloadFile(doc.id,8,0,0,true)) as TdApi.File
+            if(!file.local.isDownloadingCompleted) throw IllegalStateException("History download incomplete")
+            val f = File(file.local.path); if(f.length() !in 1L..MAX_BYTES.toLong()) continue
+            incoming = mergeHistory(incoming,runCatching { decode(f.readText(Charsets.UTF_8),owner) }.getOrDefault(emptyList()))
+        }
+        val own = synchronized(this) {
+            checkAccount(c,a)
+            val local = read(c,a,"own")
+            prefs(c,a).edit().putString("merged",encode(mergeHistory(read(c,a,"merged"),local,incoming),id)).apply()
+            encode(local,id)
+        }
+        val localPrefs = prefs(c,a)
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(own.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) }
+        if(read(c,a,"own").isEmpty() || localPrefs.getString("uploaded",null) == digest && snapshots.containsKey(id)) return
+        // If a first upload was accepted but not confirmed before timeout, avoid creating another message while it is pending.
+        val pending = localPrefs.getLong("pending",0L)
+        if(pending != 0L && snapshots[id] == null) {
+            val pendingState = runCatching { (Telegram.call(TdApi.GetMessage(chat,pending)) as TdApi.Message).sendingState }.getOrNull()
+            if(pendingState is TdApi.MessageSendingStatePending) throw IllegalStateException("Previous upload pending")
+            // Successful sends replace the temporary message ID. Give search indexing time before retrying.
+            if(System.currentTimeMillis() - localPrefs.getLong("pendingAt",0L) < 120000 && pendingState !is TdApi.MessageSendingStateFailed) throw IllegalStateException("Waiting for previous upload")
+        }
+        checkAccount(c,a)
+        val outDir = File(c.cacheDir,"relay-history-out/$digest").apply { mkdirs() }
+        val file = File(outDir,"relay-history-$id.json"); file.writeText(own,Charsets.UTF_8)
+        val content = TdApi.InputMessageDocument().apply { document = TdApi.InputFileLocal(file.absolutePath); disableContentTypeDetection = true; caption = TdApi.FormattedText("$MARKER $id", emptyArray()) }
+        val previous = snapshots[id]
+        if(previous != null) {
+            val edited = Telegram.call(TdApi.EditMessageMedia(chat,previous.id,null,content)) as TdApi.Message
+            check(edited.sendingState == null)
+        } else {
+            // A successful sendMessage response can still be pending; do not mark it uploaded until TDLib confirms it.
+            val result = Telegram.call(TdApi.SendMessage().apply { chatId = chat; inputMessageContent = content }) as TdApi.Message
+            if(result.sendingState != null) {
+                localPrefs.edit().putLong("pending",result.id).putLong("pendingAt",System.currentTimeMillis()).commit()
+                Telegram.awaitMessageSent(result.id,chat)
+            }
+        }
+        checkAccount(c,a)
+        localPrefs.edit().putString("uploaded",digest).remove("pending").remove("pendingAt").apply()
+        // TDLib has confirmed the server-side update, so the staging copy is no longer needed.
+        outDir.deleteRecursively()
+    }
+}

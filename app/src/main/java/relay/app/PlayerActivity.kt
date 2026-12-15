@@ -66,9 +66,21 @@ class PlayerActivity: Activity() {
     private var debug = false
     private var diagnostics: PlaybackDiagnostics? = null
     private var key = ""
+    private var stableKey: String? = null
+    private var lastSaved = 0L
+    private var lastSavedAt = 0L
+    private var lastUploadAt = 0L
+    private var played = false
+    private var completedSaved = false
     private var name = ""
     private val ticker = object: Runnable {
         override fun run() {
+            player?.let { p ->
+                if(p.isPlaying) {
+                    played = true
+                    if(android.os.SystemClock.elapsedRealtime()-lastSavedAt >= 30000) checkpoint(p,false)
+                } else if(p.playbackState == Player.STATE_ENDED && !completedSaved) checkpoint(p,true)
+            }
             if (debug) player?.let { p -> diagnostics?.let { stats.text = it.text(p, name, reader?.status ?: "Idle") } }
             handler.postDelayed(this,1000)
         }
@@ -81,7 +93,9 @@ class PlayerActivity: Activity() {
         if(ids == null || sizes == null || ids.isEmpty() || ids.size != sizes.size) { finish(); return }
         map = PieceMap(ids.indices.map { Piece(ids[it],sizes[it]) }); name = intent.getStringExtra("name") ?: "Media"
         key = "${intent.getStringExtra("scope")}:${ids.joinToString(",")}:${sizes.joinToString(",")}"
-        resume = getSharedPreferences("history",Context.MODE_PRIVATE).getLong(key,0)
+        stableKey = intent.getStringExtra("historyKey")
+        resume = stableKey?.let { HistorySync.position(this,it) } ?: getSharedPreferences("history",Context.MODE_PRIVATE).getLong(key,0)
+        lastSaved = resume; lastSavedAt = android.os.SystemClock.elapsedRealtime(); lastUploadAt = lastSavedAt
         val layout = FrameLayout(this)
         view = PlayerView(this).apply { useController = true; controllerShowTimeoutMs = 4000; setShowSubtitleButton(true); setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING); isFocusable = true }
         layout.addView(view,FrameLayout.LayoutParams(-1,-1))
@@ -94,6 +108,7 @@ class PlayerActivity: Activity() {
     private fun toggleDebug() { debug = !debug; diagnostics?.visible = debug; if (debug) player?.let { p -> diagnostics?.let { stats.text = it.text(p, name, reader?.status ?: "Idle") } }; stats.visibility = if(debug) android.view.View.VISIBLE else android.view.View.GONE }
     override fun onStart() {
         super.onStart(); val m = map ?: return
+        played = false; completedSaved = false; lastSaved = resume; lastSavedAt = android.os.SystemClock.elapsedRealtime(); lastUploadAt = lastSavedAt
         val r = TdRangeReader(); reader = r; val source = VirtualMedia(m,r); media = source
         val buffers = DefaultLoadControl.Builder().setBufferDurationsMs(3000,15000,1000,2000).setTargetBufferBytes(24*1024*1024).setPrioritizeTimeOverSizeThresholds(false).setBackBuffer(0,false).build()
         val p = ExoPlayer.Builder(this).setLoadControl(buffers).build(); player = p; view.player = p
@@ -110,11 +125,23 @@ class PlayerActivity: Activity() {
         if(event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_MENU) { toggleDebug(); return true }
         return super.dispatchKeyEvent(event)
     }
+    private fun checkpoint(p: ExoPlayer, flush: Boolean) {
+        val ended = p.playbackState == Player.STATE_ENDED
+        if(!played && !ended) return
+        val pos = if(ended) 0L else p.currentPosition.coerceAtLeast(0)
+        val now = android.os.SystemClock.elapsedRealtime(); lastSavedAt = now
+        if(pos != lastSaved || ended != completedSaved) {
+            getSharedPreferences("history",Context.MODE_PRIVATE).edit().putLong(key,pos).apply()
+            stableKey?.let { HistorySync.record(this,it,position = pos,name = name,duration = p.duration,completed = ended) }
+            lastSaved = pos; completedSaved = ended
+        }
+        if(flush || now-lastUploadAt >= 120000) { lastUploadAt = now; HistorySync.request(this) }
+    }
     override fun onStop() {
         handler.removeCallbacks(ticker)
         diagnostics?.close(); diagnostics = null
-        player?.let { p -> resume = if(p.playbackState == Player.STATE_ENDED) 0 else p.currentPosition.coerceAtLeast(0); playWhenReady = p.playWhenReady
-            getSharedPreferences("history",Context.MODE_PRIVATE).edit().putLong(key,resume).apply()
+        player?.let { p -> checkpoint(p,true); resume = if(p.playbackState == Player.STATE_ENDED) 0 else p.currentPosition.coerceAtLeast(0); playWhenReady = p.playWhenReady
+            // Checkpoints update local and portable history only after actual playback.
             view.player = null
             // Interrupt an in-flight read before waiting for player release.
             reader?.cancel(); p.release()

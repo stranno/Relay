@@ -2,7 +2,7 @@ package relay.core
 
 import java.util.Locale
 
-data class RemoteFile(val id: Int, val name: String, val size: Long, val scope: String)
+data class RemoteFile(val id: Int, val name: String, val size: Long, val scope: String, val messageId: Long = 0L)
 data class MediaEntry(val name: String, val files: List<RemoteFile>, val issue: String? = null, val multipart: Boolean = false) {
     val size get() = files.fold(0L) { total, f -> Math.addExact(total, f.size) }
     fun map(): PieceMap {
