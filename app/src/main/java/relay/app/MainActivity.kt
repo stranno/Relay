@@ -137,7 +137,7 @@ class MainActivity : Activity() {
     }
     private data class Row(val top: String,val bottom: String = "",val run: () -> Unit)
     private fun rows(target: LinearLayout, items: List<Row>, primary: Boolean = true) {
-        val lv = ListView(this).apply { dividerHeight = dp(1); isFocusable = true; setItemsCanFocus(false); setSelector(Color.rgb(38,65,75)) }
+        val lv = ListView(this).apply { dividerHeight = dp(1); isFocusable = true; setItemsCanFocus(false); setSelector(android.graphics.drawable.ColorDrawable(Color.rgb(38,65,75))) }
         lv.adapter = object : BaseAdapter() {
             override fun getCount() = items.size
             override fun getItem(position: Int) = items[position]
