@@ -1,0 +1,126 @@
+package relay.app
+
+import android.content.Context
+import android.os.Build
+import org.drinkless.tdlib.Client
+import org.drinkless.tdlib.TdApi
+import relay.core.RemoteFile
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.CopyOnWriteArrayList
+import java.io.File
+import java.security.SecureRandom
+import android.util.Base64
+
+/** Own account, private app files, no proprietary credentials or third-party services. */
+object Telegram {
+    @Volatile private var native: Client? = null
+    fun isReady() = native != null && auth is TdApi.AuthorizationStateReady
+    @Volatile var auth: TdApi.AuthorizationState? = null; private set
+    @Volatile var authError: String? = null; private set
+    private val listeners = CopyOnWriteArrayList<() -> Unit>()
+    fun observe(listener: () -> Unit) { listeners.add(listener) }
+    fun remove(listener: () -> Unit) { listeners.remove(listener) }
+    private fun notifyAuth() { listeners.forEach { it() } }
+    @Synchronized fun start(context: Context, id: Int, hash: String) {
+        if (native != null) return
+        require(id > 0 && hash.matches(Regex("[0-9a-fA-F]{32}")))
+        val app = context.applicationContext
+        val prefs = app.getSharedPreferences("session", Context.MODE_PRIVATE)
+        val key = prefs.getString("dbKey", null)?.let { Base64.decode(it, Base64.NO_WRAP) } ?: ByteArray(32).also {
+            SecureRandom().nextBytes(it); check(prefs.edit().putString("dbKey", Base64.encodeToString(it, Base64.NO_WRAP)).commit())
+        }
+        val dir = File(app.filesDir, "tdlib").apply { mkdirs() }
+        val files = File(dir, "files").apply { mkdirs() }
+        Client.execute(TdApi.SetLogVerbosityLevel(0))
+        auth = null; authError = null
+        val client = Client.create({ obj ->
+            if (obj is TdApi.UpdateAuthorizationState) {
+                auth = obj.authorizationState; authError = null
+                if (auth is TdApi.AuthorizationStateClosed) native = null
+                notifyAuth()
+            }
+        }, null, null)
+        native = client
+        // Read initial state after client has been published; authorization updates may arrive immediately.
+        send(TdApi.GetAuthorizationState()) { result ->
+            if (result is TdApi.AuthorizationStateWaitTdlibParameters && (auth is TdApi.AuthorizationStateWaitTdlibParameters || auth == null)) {
+                send(TdApi.SetTdlibParameters().apply {
+                    databaseDirectory = dir.absolutePath; filesDirectory = files.absolutePath
+                    databaseEncryptionKey = key; useFileDatabase = true; useChatInfoDatabase = true
+                    useMessageDatabase = true; useSecretChats = false; apiId = id; apiHash = hash
+                    systemLanguageCode = "en"; deviceModel = Build.MODEL; systemVersion = Build.VERSION.RELEASE; applicationVersion = "0.1.0"
+                }) { r -> if (r is TdApi.Error) { authError = "${r.code}: ${r.message}"; notifyAuth() } }
+            } else if (auth == null && result is TdApi.AuthorizationState) { auth = result; notifyAuth() }
+        }
+    }
+    fun send(query: TdApi.Function<*>, callback: (TdApi.Object) -> Unit = {}) {
+        val c = native ?: throw IllegalStateException("TDLib not started")
+        // Generated TDLib Client uses a generic function type, with a non-generic ResultHandler.
+        c.send(query) { callback(it) }
+    }
+    fun authorize(query: TdApi.Function<*>) {
+        authError = null
+        send(query) { if (it is TdApi.Error) { authError = "${it.code}: ${it.message}"; notifyAuth() } }
+    }
+    @Throws(IOException::class) fun call(query: TdApi.Function<*>, cancelled: () -> Boolean = { false }): TdApi.Object {
+        val result = AtomicReference<TdApi.Object>(); val done = CountDownLatch(1)
+        send(query) { result.set(it); done.countDown() }
+        try {
+            val deadline = System.nanoTime() + 12_000_000_000L
+            while (!done.await(100, TimeUnit.MILLISECONDS)) {
+                if (cancelled()) throw IOException("Request cancelled")
+                if (System.nanoTime() >= deadline) throw IOException("TDLib request timed out")
+            }
+        }
+        catch (e: InterruptedException) { Thread.currentThread().interrupt(); throw IOException("Request interrupted", e) }
+        val obj = result.get()
+        if (obj is TdApi.Error) throw TdException(obj.code, obj.message)
+        return obj
+    }
+    fun chats(limit: Int): List<TdApi.Chat> {
+        try { call(TdApi.LoadChats(TdApi.ChatListMain(), limit.coerceAtMost(100))) } catch (e: TdException) { if (e.code != 404) throw e }
+        val ids = (call(TdApi.GetChats(TdApi.ChatListMain(), limit)) as TdApi.Chats).chatIds
+        return ids.map { call(TdApi.GetChat(it)) as TdApi.Chat }
+    }
+    data class Topic(val id: Long, val name: String, val legacy: Boolean)
+    // TDLib changed forum topic IDs from message-thread IDs to forum-topic IDs.
+    // Reflection is confined to this compatibility adapter; no guessed conversions.
+    fun topics(chatId: Long): List<Topic> {
+        val q = TdApi.GetForumTopics().apply { this.chatId = chatId; query = ""; limit = 100 }
+        val response = call(q)
+        val topics = response.javaClass.getField("topics").get(response) as Array<*>
+        return topics.mapNotNull { item ->
+            val info = item?.javaClass?.getField("info")?.get(item) ?: return@mapNotNull null
+            val name = info.javaClass.getField("name").get(info) as String
+            val modern = runCatching { (info.javaClass.getField("forumTopicId").get(info) as Number).toLong() }.getOrNull()
+            if (modern != null) Topic(modern,name,false) else Topic((info.javaClass.getField("messageThreadId").get(info) as Number).toLong(),name,true)
+        }
+    }
+    private fun topicHistory(chat: Long, topic: Topic, from: Long): TdApi.Function<*> {
+        val clazz = Class.forName("org.drinkless.tdlib.TdApi\$" + if (topic.legacy) "GetMessageThreadHistory" else "GetForumTopicHistory")
+        val fn = clazz.getDeclaredConstructor().newInstance()
+        clazz.getField("chatId").setLong(fn, chat)
+        if (topic.legacy) clazz.getField("messageId").setLong(fn, topic.id) else clazz.getField("forumTopicId").setInt(fn, topic.id.toInt())
+        clazz.getField("fromMessageId").setLong(fn, from); clazz.getField("offset").setInt(fn, 0); clazz.getField("limit").setInt(fn, 100)
+        return fn as TdApi.Function<*>
+    }
+    fun history(chat: Long, topic: Topic?, from: Long): Array<TdApi.Message> {
+        val query = if (topic == null) TdApi.GetChatHistory(chat, from, 0, 100, false) else topicHistory(chat, topic, from)
+        return (call(query) as TdApi.Messages).messages
+    }
+    fun file(message: TdApi.Message, scope: String): RemoteFile? {
+        val content = message.content
+        val (file, name) = when (content) {
+            is TdApi.MessageDocument -> content.document.document to content.document.fileName
+            is TdApi.MessageVideo -> content.video.video to content.video.fileName.ifBlank { "video-${message.id}.mp4" }
+            is TdApi.MessageAudio -> content.audio.audio to content.audio.fileName.ifBlank { "audio-${message.id}.mp3" }
+            else -> return null
+        }
+        if (file.size <= 0 || name.isBlank()) return null
+        return RemoteFile(file.id, name, file.size, scope)
+    }
+}
+class TdException(val code: Int, message: String): IOException("TDLib $code: $message")

@@ -1,0 +1,11 @@
+PASS sequential SHA-256, trimmed physical headers/trailers
+PASS 2000 random seeks, including partial reads and output offsets
+PASS exact boundary, EOF, empty read
+PASS 64-bit offsets beyond 4 GiB, no large allocations
+PASS actual sparse file read above 4 GiB
+PASS invalid ranges and overflow rejected
+PASS raw grouping sorts parts; separate scopes
+PASS missing and duplicate parts rejected
+PASS premature physical EOF is error, not virtual EOF
+PASS closed stream rejects reads
+10 checks passed

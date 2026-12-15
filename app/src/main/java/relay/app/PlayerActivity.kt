@@ -1,0 +1,119 @@
+package relay.app
+
+import android.app.Activity
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.Debug
+import android.content.Context
+import android.graphics.Color
+import android.net.Uri
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.TextView
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.BaseDataSource
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.ui.PlayerView
+import relay.core.Piece
+import relay.core.PieceMap
+import relay.core.VirtualMedia
+import java.io.EOFException
+import java.io.IOException
+
+@OptIn(UnstableApi::class)
+class VirtualDataSource(private val media: VirtualMedia): BaseDataSource(true) {
+    private var pos = 0L; private var remaining = 0L; private var opened = false; private var currentUri: Uri? = null
+    override fun open(dataSpec: DataSpec): Long {
+        transferInitializing(dataSpec)
+        pos = dataSpec.position; if(pos > media.size) throw EOFException("Seek beyond stream")
+        remaining = if(dataSpec.length == C.LENGTH_UNSET.toLong()) media.size-pos else minOf(dataSpec.length,media.size-pos)
+        currentUri = dataSpec.uri; opened = true; transferStarted(dataSpec); return remaining
+    }
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        if(length == 0) return 0
+        if(remaining == 0L) return C.RESULT_END_OF_INPUT
+        val n = media.readAt(pos,buffer,offset,minOf(length.toLong(),remaining).toInt())
+        if(n <= 0) throw EOFException("Premature stream end")
+        pos += n; remaining -= n; bytesTransferred(n); return n
+    }
+    override fun getUri(): Uri? = currentUri
+    override fun close() { currentUri = null; if(opened) { opened = false; transferEnded() } }
+}
+
+@OptIn(UnstableApi::class)
+class PlayerActivity: Activity() {
+    private var player: ExoPlayer? = null
+    private var media: VirtualMedia? = null
+    private var reader: TdRangeReader? = null
+    private var map: PieceMap? = null
+    private lateinit var view: PlayerView
+    private lateinit var stats: TextView
+    private val handler = Handler(Looper.getMainLooper())
+    private var resume = 0L
+    private var playWhenReady = true
+    private var debug = false
+    private var key = ""
+    private var name = ""
+    private val ticker = object: Runnable {
+        override fun run() {
+            if(debug) player?.let { p -> stats.text = "Media3 / ${name}\n${p.videoSize.width}x${p.videoSize.height} · PSS ${Debug.getPss()/1024} MiB\n${reader?.status}\nBuffered ${p.totalBufferedDuration/1000}s · ${map?.size?.div(1000000)} MB virtual" }
+            handler.postDelayed(this,1000)
+        }
+    }
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (!Telegram.isReady()) { startActivity(android.content.Intent(this, MainActivity::class.java)); finish(); return }
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val ids = intent.getIntArrayExtra("ids"); val sizes = intent.getLongArrayExtra("sizes")
+        if(ids == null || sizes == null || ids.isEmpty() || ids.size != sizes.size) { finish(); return }
+        map = PieceMap(ids.indices.map { Piece(ids[it],sizes[it]) }); name = intent.getStringExtra("name") ?: "Media"
+        key = "${intent.getStringExtra("scope")}:${ids.joinToString(",")}:${sizes.joinToString(",")}"
+        resume = getSharedPreferences("history",Context.MODE_PRIVATE).getLong(key,0)
+        val layout = FrameLayout(this)
+        view = PlayerView(this).apply { useController = true; controllerShowTimeoutMs = 4000; setShowSubtitleButton(true); setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING); isFocusable = true }
+        layout.addView(view,FrameLayout.LayoutParams(-1,-1))
+        stats = TextView(this).apply { setTextColor(Color.rgb(131,217,155)); setBackgroundColor(0xB0101418.toInt()); textSize = 13f; setPadding(12,12,12,12); visibility = android.view.View.GONE }
+        layout.addView(stats,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.START))
+        val debugButton = android.widget.Button(this).apply { text = "DBG"; textSize = 12f; contentDescription = "Toggle stream diagnostics"; setOnClickListener { toggleDebug() } }
+        layout.addView(debugButton,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.END)); setContentView(layout)
+        view.requestFocus()
+    }
+    private fun toggleDebug() { debug = !debug; stats.visibility = if(debug) android.view.View.VISIBLE else android.view.View.GONE }
+    override fun onStart() {
+        super.onStart(); val m = map ?: return
+        val r = TdRangeReader(); reader = r; val source = VirtualMedia(m,r); media = source
+        val buffers = DefaultLoadControl.Builder().setBufferDurationsMs(3000,15000,1000,2000).setTargetBufferBytes(24*1024*1024).setPrioritizeTimeOverSizeThresholds(false).setBackBuffer(0,false).build()
+        val p = ExoPlayer.Builder(this).setLoadControl(buffers).build(); player = p; view.player = p
+        p.addListener(object:Player.Listener { override fun onPlayerError(error:PlaybackException) { android.app.AlertDialog.Builder(this@PlayerActivity).setTitle("Playback error").setMessage(error.message + "\n" + (error.cause?.message ?: "")).setPositiveButton("Close") { _,_ -> finish() }.show() } })
+        val uri = Uri.Builder().scheme("relay").authority("stream").appendPath(name).build()
+        val item = MediaItem.fromUri(uri)
+        p.setMediaSource(ProgressiveMediaSource.Factory(DataSource.Factory { VirtualDataSource(source) }).createMediaSource(item),resume)
+        p.playWhenReady = playWhenReady; p.prepare(); handler.post(ticker)
+    }
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if(event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_MENU) { toggleDebug(); return true }
+        return super.dispatchKeyEvent(event)
+    }
+    override fun onStop() {
+        handler.removeCallbacks(ticker)
+        player?.let { p -> resume = if(p.playbackState == Player.STATE_ENDED) 0 else p.currentPosition.coerceAtLeast(0); playWhenReady = p.playWhenReady
+            getSharedPreferences("history",Context.MODE_PRIVATE).edit().putLong(key,resume).apply()
+            view.player = null
+            // Interrupt an in-flight read before waiting for player release.
+            reader?.cancel(); p.release()
+        }; player = null; media?.close(); media = null; reader = null
+        super.onStop()
+    }
+}

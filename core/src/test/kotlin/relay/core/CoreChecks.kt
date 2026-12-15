@@ -1,0 +1,71 @@
+package relay.core
+
+import java.io.IOException
+import java.security.MessageDigest
+import kotlin.random.Random
+
+fun main() {
+    var passed = 0
+    fun test(name: String, fn: () -> Unit) { fn(); passed++; println("PASS $name") }
+    fun fails(fn: () -> Unit) { check(runCatching(fn).isFailure) }
+    val rng = Random(31)
+    val original = rng.nextBytes(1_000_019)
+    val chunks = original.asList().chunked(251_003).map { it.toByteArray() }
+    val ranges = chunks.mapIndexed { i, bytes -> Piece(i, bytes.size.toLong() + 16, 8, bytes.size.toLong()) }
+    val reader = object : RangeReader {
+        override fun read(piece: Piece, position: Long, target: ByteArray, offset: Int, length: Int): Int {
+            val start = (position - 8).toInt(); chunks[piece.fileId].copyInto(target, offset, start, start + length); return length
+        }
+    }
+    val virtual = VirtualMedia(PieceMap(ranges), reader)
+    test("sequential SHA-256, trimmed physical headers/trailers") {
+        val sha = MessageDigest.getInstance("SHA-256"); val b = ByteArray(65536); var pos = 0L
+        while (true) { val n = virtual.readAt(pos, b, 0, b.size); if (n == -1) break; sha.update(b, 0, n); pos += n }
+        check(sha.digest().contentEquals(MessageDigest.getInstance("SHA-256").digest(original))); check(pos == original.size.toLong())
+    }
+    test("2000 random seeks, including partial reads and output offsets") {
+        repeat(2000) {
+            val pos = rng.nextInt(original.size); val count = rng.nextInt(1, 8192); val b = ByteArray(count + 7)
+            val n = virtual.readAt(pos.toLong(), b, 7, count)
+            check(n > 0 && b.copyOfRange(7, 7 + n).contentEquals(original.copyOfRange(pos, pos + n)))
+        }
+    }
+    test("exact boundary, EOF, empty read") { val m = virtual.map; check(m.locate(251003).index == 1); check(virtual.readAt(virtual.size, ByteArray(1), 0, 1) == -1); check(virtual.readAt(virtual.size, ByteArray(0), 0, 0) == 0) }
+    test("64-bit offsets beyond 4 GiB, no large allocations") {
+        val n = 4_294_967_296L; val m = PieceMap(listOf(Piece(1,n),Piece(2,n),Piece(3,n)))
+        check(m.locate(n+123).physicalOffset == 123L); check(m.locate(n*2).index == 2); check(m.size == 12_884_901_888L)
+    }
+    test("actual sparse file read above 4 GiB") {
+        val tmp = java.io.File.createTempFile("relay-offset", ".bin")
+        try {
+            java.io.RandomAccessFile(tmp,"rw").use { file ->
+                val physical = 4_294_967_296L + 17
+                val marker = byteArrayOf(11,22,33,44)
+                file.seek(physical); file.write(marker)
+                val m = PieceMap(listOf(Piece(1,file.length(),physical,marker.size.toLong())))
+                VirtualMedia(m,object: RangeReader {
+                    override fun read(piece:Piece,position:Long,target:ByteArray,offset:Int,length:Int):Int {
+                        file.seek(position); return file.read(target,offset,length)
+                    }
+                }).use { v -> val result = ByteArray(4); check(v.readAt(0,result,0,4)==4 && result.contentEquals(marker)) }
+            }
+        } finally { tmp.delete() }
+    }
+    test("invalid ranges and overflow rejected") { fails { Piece(1, 2, 1, 2) }; fails { PieceMap(listOf(Piece(1,Long.MAX_VALUE),Piece(2,1))) }; fails { virtual.readAt(-1, ByteArray(1), 0, 1) }; fails { virtual.readAt(0, ByteArray(1), 1, 1) } }
+    test("raw grouping sorts parts; separate scopes") {
+        fun f(id: Int, name: String, scope: String = "a") = RemoteFile(id,name,100,scope)
+        val g = Catalog.group(listOf(f(2,"Film.mkv.002"),f(1,"Film.mkv.001"),f(3,"Film.mkv.001","b"),f(4,"Other.mp4"),f(5,"test.rar.001")))
+        check(g.size == 3); check(g.any { it.files.map { p -> p.id } == listOf(1,2) && it.issue == null }); check(g.any { it.issue != null }); check(g.any { it.name == "Other.mp4" })
+    }
+    test("missing and duplicate parts rejected") {
+        fun f(id: Int,n: String) = RemoteFile(id,"Movie.mkv.$n",1,"a")
+        check(Catalog.group(listOf(f(1,"001"),f(3,"003"))).single().issue != null)
+        check(Catalog.group(listOf(f(1,"001"),f(2,"001"),f(3,"002"))).single().issue != null)
+    }
+    test("premature physical EOF is error, not virtual EOF") {
+        val v = VirtualMedia(PieceMap(listOf(Piece(1,10))),object:RangeReader { override fun read(piece:Piece,position:Long,target:ByteArray,offset:Int,length:Int) = -1 })
+        fails { v.readAt(0,ByteArray(1),0,1) }
+    }
+    test("closed stream rejects reads") { virtual.close(); fails { virtual.readAt(0,ByteArray(1),0,1) } }
+    println("$passed checks passed")
+}

@@ -1,2 +1,54 @@
-# Relay
-Telegram Media Streaming
+# Relay — v0.1.0 (development preview)
+
+Relay is an independent, text-first Android and Android TV media browser for files available to your own Telegram account. No metadata service, Firebase, analytics, cover art or proprietary app credentials. Use only material you are authorized to access.
+
+**Status:** JVM streaming core compiled and tested. Android code is an initial implementation, not a verified APK. The development environment has no Android SDK, Gradle or network access for downloading dependencies. The included GitHub Actions workflow is the first Android compilation gate; it has not been run here.
+
+## Design
+
+- Kotlin, native Android Views/ListView, no Compose/WebView. One application for remote, touch, tablet and phone, two-pane layout at 720 dp and wider; single-pane otherwise.
+- TDLib official upstream Java/JNI API, via pinned community-built `io.github.tdlib-android:core:0.1.4` (no KTX wrapper). Minimum Android 8 (API 26), ARM32/ARM64/x86/x86-64 builds plus universal.
+- A standalone JVM core: `PieceMap`, `VirtualMedia.readAt` and `RangeReader`. Physical slices can omit container headers; the initial catalog supports raw splits only. No assembly of a complete file in memory or on disk.
+- Media3 1.6.1 progressive source with custom `DataSource`. Reads are limited to 64 KiB, TDLib requests up to 16 MiB per window, Media3 compressed sample buffer target 24 MiB (not a hard RAM cap). Direct reading from TDLib's local file, not a second application-level cache.
+- Normal Android PlayerView controls for touch and remote. Resume position in local private preferences. Diagnostic overlay (DBG or MENU key) reports process PSS, video size, buffered time and current physical file/byte.
+
+## Build on GitHub (no credentials in the repository)
+
+1. Extract the ZIP and create a new empty GitHub repository. Upload the **contents** of this folder, including `.github/workflows/android.yml` (check that the hidden directory is included). Do not upload personal Telegram credentials, session files or signing keys.
+2. Open **Actions** → **Android debug build**. If it has not started on push to `main`/`master`, select **Run workflow**. The first run may expose Android build or dependency issues that need correction.
+3. On a successful run, download `relay-debug-apks` from **Artifacts**. Extract it and choose `app-universal-debug.apk` or the architecture-specific debug APK. Actual filenames depend on AGP.
+4. Install the selected debug APK on a test device. These are debug-signed builds, not production releases; CI debug signing keys may vary between runs, so uninstalling a previous debug build may be necessary (which clears local session data).
+
+Local alternative: Android Studio with JDK 17, Android SDK 36, Build Tools 35.0.0, Gradle 8.11.1. Open this directory as a Gradle project and sync. No Gradle wrapper binary is bundled; use installed Gradle or generate one with `gradle wrapper --gradle-version 8.11.1`. Run `gradle :core:verifyCore :app:assembleDebug`.
+
+## First login and use
+
+1. Get your own application API ID and hash at https://my.telegram.org (API development tools). Do not share the hash, QR, session or login codes. Relay accepts the credentials at runtime, stored in the app's private data; they are not embedded in source. Use an existing Telegram account. Some authentication challenges may require an official client or are not implemented in this preview.
+2. Log in using QR (scan with Telegram on a second device) or phone number and verification code. Two-step password and basic email prompts are present. No password is persisted by Relay. The TDLib DB key is random and stored in app-private preferences; this is not a hardware-backed security guarantee.
+3. Pick a chat or channel from the main chat list. If it is a forum, choose its topic (first 100 topics in this version). `Scan older` loads up to five history pages and groups files in the loaded history; `Search` filters the loaded catalog only. `More chats` requests additional main-list chats. Archives/folders are not yet browsable.
+4. Select a media file to play. Binary parts must be named `Movie.mkv.001`, `Movie.mkv.002`, etc. Grouping rejects gaps or duplicate part numbers that can be detected; it cannot detect an absent trailing volume or a differently named release. It prompts before playing a numbered group. RAR/7z/ZIP are not treated as raw video parts.
+5. Tap the video for controls, or use the TV remote. `DBG` (or MENU key) displays diagnostic information. Resume state is saved when leaving the player.
+
+## Verification
+
+Run `./test-core.sh` with Kotlin compiler and Java installed (Linux/macOS/WSL), or `gradle :core:verifyCore`. The standalone test suite exercises SHA-256 integrity, header/trailer slicing, 2,000 random seeks, boundaries, EOF, invalid input, grouping and 64-bit addressing including actual sparse-file reads. See `TEST-RESULTS.txt` for the execution log from this delivery.
+
+Recommended first physical tests: single small self-owned MP4; binary split of the same file; seek across a boundary; large raw split with >4 GiB virtual position; phone portrait/landscape; remote navigation; logout/relogin. Compare memory with `adb shell dumpsys meminfo relay.app`. Use a small test file before attempting a UHD remux.
+
+## Known limitations / next gates
+
+- Android source, TDLib JNI compatibility, login and player integration have not been compiled or run in this environment. No claim of production readiness or real low-RAM performance.
+- Only one playback session, one active TDLib file request, no cross-part prefetch, no throughput-adaptive scheduling. Buffer target is not a strict memory limit.
+- TDLib manages the on-disk file cache. A finite download request does **not** imply a bounded total disk footprint; prior ranges may be retained. No eviction or low-storage guarantee yet. Stop cancels active downloads; clean storage using Android app management if needed (clear data also deletes the login).
+- No FFmpeg audio extension yet, so codec support depends on Media3 and device decoders. No mpv, external HTTP, RAR/7z/ZIP parsing, advanced gestures, incremental persistent catalog or global search yet.
+- Main list chat loading and forum pagination are basic; large chats may require multiple scans. File grouping is by chat/topic and exact basename; ambiguous same-name uploads are not resolved automatically.
+- No authenticated server, no bypass of Telegram access controls, no scraping of proprietary TeveFlipe services. This project contains no TeveFlipe source or APK resources.
+
+## References / third-party dependencies
+
+- TDLib (Boost Software License 1.0): https://github.com/tdlib/td — https://core.telegram.org/tdlib/getting-started
+- Android AAR distribution (community-maintained): https://github.com/AkashPriyadarshii/tdlib-android — https://tdlib-android.vercel.app/setup
+- Media3 (Apache 2.0): https://github.com/androidx/media
+- ZXing (Apache 2.0), used only for authentication QR: https://github.com/zxing/zxing
+
+Source-only development preview. No license for redistribution of Relay's own source has been selected yet; choose one before publishing. Retain all applicable upstream notices and licenses when distributing binaries.
