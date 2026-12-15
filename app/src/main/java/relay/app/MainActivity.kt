@@ -8,6 +8,7 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
 import android.os.Bundle
@@ -27,6 +28,8 @@ import java.util.Locale
 
 class MainActivity : Activity() {
     private val worker = Executors.newSingleThreadExecutor()
+    private val updater by lazy { Updater(this) }
+    private var updateChecked = false
     private val green = Color.rgb(131,217,155)
     private val muted = Color.rgb(151,171,187)
     private val bg = Color.rgb(16,20,24)
@@ -51,6 +54,9 @@ class MainActivity : Activity() {
     private var listView: ListView? = null
     private var savedPosition = 0
     private var readySeen = false
+    private var qrRequested = false
+    private var switchToPhone = false
+    private var phonePreferred = false
     private val authListener: () -> Unit = { runOnUiThread { if (!isFinishing && !isDestroyed) renderAuth() } }
     private val prefs by lazy { getSharedPreferences("session", Context.MODE_PRIVATE) }
     private fun dp(n: Int) = (n * resources.displayMetrics.density + .5f).toInt()
@@ -67,13 +73,21 @@ class MainActivity : Activity() {
         text = label; isAllCaps = false; typeface = Typeface.MONOSPACE; setTextColor(green); minHeight = dp(48); setPadding(dp(10),0,dp(10),0); background = focusBg(); setOnClickListener { run() }
     }
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState); makeShell(); Telegram.observe(authListener)
+        super.onCreate(savedInstanceState); makeShell()
+        phonePreferred = prefs.getBoolean("phonePreferred", false)
+        Telegram.observe(authListener)
+        connectSavedOrBuiltIn()
+    }
+    private fun connectSavedOrBuiltIn() {
         val id = prefs.getInt("apiId",0); val hash = prefs.getString("apiHash", "").orEmpty()
-        if (id > 0 && hash.isNotBlank()) start(id,hash) else credentials()
+        if (id > 0 && hash.isNotBlank()) start(id,hash)
+        else if (BuildConfig.TELEGRAM_API_ID > 0 && BuildConfig.TELEGRAM_API_HASH.isNotBlank())
+            start(BuildConfig.TELEGRAM_API_ID,BuildConfig.TELEGRAM_API_HASH)
+        else credentials()
     }
     private fun makeShell() {
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(bg); setPadding(dp(16),dp(10),dp(16),dp(8)) }
-        title = text("RELAY / 0.1.0",19f,green); root.addView(title,LinearLayout.LayoutParams(-1,dp(48)))
+        title = text("RELAY / ${BuildConfig.VERSION_NAME}",19f,green); root.addView(title,LinearLayout.LayoutParams(-1,dp(48)))
         menu = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val scroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(menu) }; root.addView(scroll)
         body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }; root.addView(body,LinearLayout.LayoutParams(-1,0,1f))
@@ -101,10 +115,61 @@ class MainActivity : Activity() {
         val edit = EditText(this).apply { isSingleLine = true; inputType = if (secret) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD else if(number) InputType.TYPE_CLASS_PHONE else InputType.TYPE_CLASS_TEXT }
         AlertDialog.Builder(this).setTitle(label).setView(edit).setNegativeButton("Cancel",null).setPositiveButton("OK") { _,_ -> run(if(secret) edit.text.toString() else edit.text.toString().trim()) }.show()
     }
+    private fun preferPhone(value: Boolean) {
+        phonePreferred = value
+        prefs.edit().putBoolean("phonePreferred",value).apply()
+    }
+    private fun requestQr() {
+        if (Telegram.auth !is TdApi.AuthorizationStateWaitPhoneNumber) return
+        preferPhone(false); qrRequested = true
+        status.text = "Requesting login QR from Telegram…"
+        body.removeAllViews()
+        body.addView(text("Waiting for Telegram…",16f,muted))
+        Telegram.authorize(TdApi.RequestQrCodeAuthentication(longArrayOf()))
+    }
+    private fun showLoginQr(link: String) {
+        body.addView(text("On another device, open Telegram → Settings → Devices → Link Desktop Device.",16f,muted))
+        val image = ImageView(this).apply {
+            contentDescription = "Telegram login QR code"
+            scaleType = ImageView.ScaleType.CENTER
+        }
+        // Generate exactly at the available pixel size, keeping the QR quiet zone
+        // and integer-size modules. Do not interpolate a small QR on a TV.
+        fun render(width: Int, height: Int) {
+            val size = minOf(width,height,1024)
+            if (size < 64) return
+            try {
+                val code = QRCodeWriter().encode(link,BarcodeFormat.QR_CODE,size,size)
+                val pixels = IntArray(size*size) { if(code[it%size,it/size]) Color.BLACK else Color.WHITE }
+                val bitmap = Bitmap.createBitmap(pixels,size,size,Bitmap.Config.ARGB_8888)
+                bitmap.density = resources.displayMetrics.densityDpi
+                image.setImageDrawable(BitmapDrawable(resources,bitmap).apply { setFilterBitmap(false) })
+            } catch (e: Exception) { status.text = "Could not display login QR: ${e.javaClass.simpleName}" }
+        }
+        image.addOnLayoutChangeListener { _,l,t,r,b,ol,ot,orr,ob ->
+            if (r-l != orr-ol || b-t != ob-ot) render(r-l,b-t)
+        }
+        body.addView(image,LinearLayout.LayoutParams(-1,0,1f))
+        body.addView(button("Use phone number instead") {
+            AlertDialog.Builder(this).setMessage("Cancel this pending QR login and restart with a phone number? Do not scan the QR after confirming.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Continue") { _,_ ->
+                    if (Telegram.auth is TdApi.AuthorizationStateWaitOtherDeviceConfirmation) {
+                        preferPhone(true); switchToPhone = true; status.text = "Cancelling pending QR login…"
+                        body.removeAllViews()
+                        body.addView(text("Cancelling pending QR login…",16f,muted))
+                        // TDLib does not accept SetAuthenticationPhoneNumber in the QR state.
+                        // Reset only this still-unauthenticated instance; never do so in Ready.
+                        Telegram.authorize(TdApi.Destroy())
+                    }
+                }.show()
+        })
+    }
     private fun renderAuth() {
         val state = Telegram.auth
+        if (state !is TdApi.AuthorizationStateWaitPhoneNumber) qrRequested = false
         if (state is TdApi.AuthorizationStateReady) {
-            if (!readySeen) { readySeen = true; showChats(true) }
+            switchToPhone = false
+            if (!readySeen) { readySeen = true; showChats(true); if (!updateChecked) { updateChecked = true; updater.autoCheck() } }
             return
         }
         if (readySeen) { chats = emptyList(); topics = emptyList(); files.clear(); entries = emptyList(); chat = null; topic = null; token++; getSharedPreferences("history",Context.MODE_PRIVATE).edit().clear().apply() }
@@ -114,19 +179,30 @@ class MainActivity : Activity() {
         }
         when (state) {
             is TdApi.AuthorizationStateClosed -> {
-                body.addView(button("Reconnect") { start(prefs.getInt("apiId",0),prefs.getString("apiHash", "").orEmpty()) })
+                if (switchToPhone) { switchToPhone = false; connectSavedOrBuiltIn(); return }
+                body.addView(button("Reconnect") { connectSavedOrBuiltIn() })
                 body.addView(button("Change credentials") { credentials() })
             }
             is TdApi.AuthorizationStateWaitPhoneNumber -> {
-                body.addView(button("Login with QR") { Telegram.authorize(TdApi.RequestQrCodeAuthentication(longArrayOf())) })
-                authButton("Phone number (+country code)",number=true) { TdApi.SetAuthenticationPhoneNumber(it,null) }
+                val pending = qrRequested && Telegram.authError == null
+                if (!phonePreferred && !qrRequested && Telegram.authError == null) {
+                    requestQr()
+                } else if (pending) {
+                    body.addView(text("Waiting for Telegram…",16f,muted))
+                } else {
+                    body.addView(button("Login with QR") { requestQr() })
+                    authButton("Phone number (+country code)",number=true) {
+                        preferPhone(true); TdApi.SetAuthenticationPhoneNumber(it,null)
+                    }
+                }
             }
             is TdApi.AuthorizationStateWaitOtherDeviceConfirmation -> {
-                body.addView(text("Telegram > Settings > Devices > Link Desktop Device",16f,muted))
-                val code = QRCodeWriter().encode(state.link,BarcodeFormat.QR_CODE,320,320)
-                val pixels = IntArray(320*320) { if(code[it%320,it/320]) Color.BLACK else Color.WHITE }
-                val image = ImageView(this).apply { setImageBitmap(Bitmap.createBitmap(pixels,320,320,Bitmap.Config.ARGB_8888)); contentDescription = "Telegram login QR code"; adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_CENTER }
-                body.addView(image,LinearLayout.LayoutParams(-1,0,1f))
+                if (switchToPhone && Telegram.authError == null) {
+                    body.addView(text("Cancelling pending QR login…",16f,muted))
+                } else {
+                    switchToPhone = false
+                    showLoginQr(state.link)
+                }
             }
             is TdApi.AuthorizationStateWaitCode -> authButton("Telegram login code",number=true) { TdApi.CheckAuthenticationCode(it) }
             is TdApi.AuthorizationStateWaitPassword -> authButton("Two-step verification password",secret=true) { TdApi.CheckAuthenticationPassword(it) }
@@ -177,6 +253,7 @@ class MainActivity : Activity() {
     private fun showChats(refresh: Boolean = false) {
         screen = "chats"; clear("RELAY / chats", "${chats.size} chats · Main list")
         action("Refresh") { showChats(true) }; action("More chats") { chatLimit += 100; showChats(true) }
+        action("Updates") { updater.menu() }
         action("Logout") { AlertDialog.Builder(this).setMessage("Log out of this Telegram session?").setNegativeButton("Cancel",null).setPositiveButton("Logout") { _,_ -> Telegram.authorize(TdApi.LogOut()) }.show() }
         rows(body,chats.map { c -> Row(c.title) { openChat(c) } })
         if(refresh) task({ Telegram.chats(chatLimit) }) { chats = it; showChats() }
@@ -235,12 +312,17 @@ class MainActivity : Activity() {
         if(e.multipart) AlertDialog.Builder(this).setTitle(e.name).setMessage("${e.files.size} contiguous numbered parts found. A missing final volume cannot be detected from names alone. Play these parts?").setNegativeButton("Cancel",null).setPositiveButton("Play") { _,_ -> play() }.show() else play()
     }
     override fun onConfigurationChanged(newConfig: Configuration) {
-        super.onConfigurationChanged(newConfig); if(busy) return; when(screen) { "files" -> showFiles(); "topics" -> showTopics(); "chats" -> showChats() }
+        super.onConfigurationChanged(newConfig); if(busy) return; when(screen) { "files" -> showFiles(); "topics" -> showTopics(); "chats" -> showChats(); "auth" -> if (Telegram.auth is TdApi.AuthorizationStateWaitOtherDeviceConfirmation) renderAuth() }
     }
     @Deprecated("Legacy API intentionally supported on Android TV") override fun onBackPressed() {
         if(busy) { status.text = "Loading; wait for current request"; return }
         token++; savedPosition = 0
         when(screen) { "files" -> if(topics.isNotEmpty()) showTopics() else showChats(); "topics" -> showChats(); else -> super.onBackPressed() }
     }
-    override fun onDestroy() { Telegram.remove(authListener); worker.shutdownNow(); super.onDestroy() }
+    @Deprecated("Activity result for the Android installation permission")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode,resultCode,data)
+        if (requestCode == 718) updater.permissionResult()
+    }
+    override fun onDestroy() { Telegram.remove(authListener); worker.shutdownNow(); updater.close(); super.onDestroy() }
 }

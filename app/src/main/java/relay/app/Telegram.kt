@@ -51,7 +51,7 @@ object Telegram {
                     databaseDirectory = dir.absolutePath; filesDirectory = files.absolutePath
                     databaseEncryptionKey = key; useFileDatabase = true; useChatInfoDatabase = true
                     useMessageDatabase = true; useSecretChats = false; apiId = id; apiHash = hash
-                    systemLanguageCode = "en"; deviceModel = Build.MODEL; systemVersion = Build.VERSION.RELEASE; applicationVersion = "0.1.0"
+                    systemLanguageCode = "en"; deviceModel = Build.MODEL; systemVersion = Build.VERSION.RELEASE; applicationVersion = BuildConfig.VERSION_NAME
                 }) { r -> if (r is TdApi.Error) { authError = "${r.code}: ${r.message}"; notifyAuth() } }
             } else if (auth == null && result is TdApi.AuthorizationState) { auth = result; notifyAuth() }
         }

@@ -9,3 +9,7 @@ PASS missing and duplicate parts rejected
 PASS premature physical EOF is error, not virtual EOF
 PASS closed stream rejects reads
 10 checks passed
+PASS update manifest: five ABI fixtures, sizes and SHA-256
+PASS missing APK rejected
+PASS workflow YAML, shell syntax and Android XML
+Android compilation, real GitHub publication and installation: not executed.

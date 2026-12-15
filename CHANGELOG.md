@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.1.2 — GitHub updater
+
+- Includes all QR-first changes from 0.1.1 and prior fixes.
+- Nightly publication from successful default-branch CI builds, opt-in via repository variable; ordinary artifacts preserved.
+- Persistent APK signing configuration, monotonically increasing CI version codes, public GitHub repository detection.
+- In-app update checks, stable/nightly channel selection, ABI selection, size/SHA-256 and signing certificate checks, Android installer confirmation.
+- Raw split playback confirmed by user on a phone. No changes to streaming, DBG or connection lifecycle.
+- Android build, updater, QR and TV validation pending.
+
+## 0.1.1 — QR-first login
+
+- Request a Telegram login QR automatically on fresh setup; display updated QR tokens at native pixel size.
+- Optional CI-supplied application API ID/hash; manual entry remains available and existing sessions take precedence.
+- Explicit cancellation of a pending QR login to switch to phone authentication.
+- Include previous SDK workflow and ListView focus/selector fixes.
+- Android build, QR and TV validation pending. Streaming code unchanged.
+
 ## 0.1.0 — initial development preview
 
 - Independent Kotlin byte-range streaming core and raw multipart catalog.
