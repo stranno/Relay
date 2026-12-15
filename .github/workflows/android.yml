@@ -58,6 +58,20 @@ jobs:
           name: relay-debug-apks
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+      - name: Report update publication configuration
+        env:
+          PUBLISH_NIGHTLY: ${{ vars.RELAY_PUBLISH_NIGHTLY }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        shell: bash
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == pull_request || "$GITHUB_REF_NAME" != "$DEFAULT_BRANCH" ]]; then
+            echo 'Nightly publication skipped: only default-branch builds publish.' >> "$GITHUB_STEP_SUMMARY"
+          elif [[ "$PUBLISH_NIGHTLY" != true ]]; then
+            echo 'Nightly publication disabled: set repository Actions variable RELAY_PUBLISH_NIGHTLY=true (not a secret).' >> "$GITHUB_STEP_SUMMARY"
+            echo '::warning::Nightly publication disabled. APK artifacts are built, but in-app updates need a published release.'
+          else
+            echo 'Nightly publication enabled. Check the publish job and Releases after the build.' >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Prepare update assets
         if: github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch && vars.RELAY_PUBLISH_NIGHTLY == 'true'
         run: |

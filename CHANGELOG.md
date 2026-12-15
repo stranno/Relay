@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.4 — Update publication diagnostics
+
+- Distinguish inaccessible repositories, unpublished stable/nightly channels and missing release manifests. Show the configured repository in Updates.
+- Report skipped nightly publication in the CI job summary; document public repository and release asset requirements.
+- Preserve streaming, QR login, Media3, APK signing and integrity checks. Android compilation and live publication remain unverified.
+
 ## 0.1.3 — Expanded playback diagnostics
 
 - Add video/audio codec, profile, declared frame rate and bitrate, actual decoder name, hardware/software flag where supported, and dropped-frame counts.

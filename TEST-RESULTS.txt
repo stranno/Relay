@@ -12,4 +12,4 @@ PASS RX rate, session average, reset and unavailable counters
 PASS rebuffer metrics exclude startup, seeks and paused buffering
 12 checks passed
 
-Android compilation, diagnostics on device and in-app update: not executed in this environment.
+Workflow YAML parsed successfully. Android compilation and live GitHub publication not tested.

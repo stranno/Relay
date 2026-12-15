@@ -1,8 +1,8 @@
-# Relay — v0.1.3 (development preview)
+# Relay — v0.1.4 (development preview)
 
 Relay is an independent, text-first Android and Android TV media browser for files available to your own Telegram account. No metadata service, Firebase, analytics, cover art or proprietary app credentials. Use only material you are authorized to access.
 
-**Status:** individual and raw split files play on a phone in user testing; QR-first login without manual API entry was confirmed in v0.1.2. v0.1.3 expands the diagnostic overlay, leaving the streaming engine, player configuration and updater unchanged. The new Android build, in-app update and TV behavior still require validation. The development environment has no Android SDK.
+**Status:** individual and raw split files play on a phone in user testing; QR-first login without manual API entry was confirmed in v0.1.2. v0.1.3 expands the diagnostic overlay; v0.1.4 clarifies updater errors and nightly publication requirements. In-app updates currently return HTTP 404 in user testing; the exact missing resource has not yet been confirmed. Android TV behavior still requires validation. The development environment has no Android SDK.
 
 ## Design
 
@@ -14,7 +14,7 @@ Relay is an independent, text-first Android and Android TV media browser for fil
 
 ## Build on GitHub (no credentials in the repository)
 
-1. Extract the ZIP and create a new empty GitHub repository. Upload the **contents** of this folder, including `.github/workflows/android.yml` (check that the hidden directory is included). Do not upload personal Telegram credentials, session files or signing keys.
+1. Extract the ZIP and create a new empty **public** GitHub repository if you want in-app updates (a private repository is sufficient for manual builds). Upload the **contents** of this folder, including `.github/workflows/android.yml` (check that the hidden directory is included). Do not upload personal Telegram credentials, session files or signing keys.
 2. Open **Actions** → **Android debug build**. If it has not started on push to `main`/`master`, select **Run workflow**. The build runs the core tests before assembling APKs.
 3. On a successful run, download `relay-debug-apks` from **Artifacts**. Extract it and choose `app-universal-debug.apk` or the architecture-specific debug APK. Actual filenames depend on AGP.
 4. Install the selected APK on a test device. Configure persistent signing before relying on updates (see below). Without it, CI debug signing keys may vary between runs.
@@ -23,13 +23,13 @@ Local alternative: Android Studio with JDK 17, Android SDK 36, Build Tools 35.0.
 
 ## Optional: QR-first builds without manual API entry
 
-For private development builds, obtain Relay's own Telegram application credentials from https://my.telegram.org. In GitHub, go to **Settings → Secrets and variables → Actions → New repository secret** and add `RELAY_API_ID` (decimal ID) and `RELAY_API_HASH` (32 hexadecimal characters). Both are optional as a pair. The workflow passes them as environment variables to Gradle; local builds can set the same environment variables. If neither is configured, manual credential entry remains available. Existing locally stored credentials and sessions take precedence.
+For development or distribution builds, obtain Relay's own Telegram application credentials from https://my.telegram.org. In GitHub, go to **Settings → Secrets and variables → Actions → New repository secret** and add `RELAY_API_ID` (decimal ID) and `RELAY_API_HASH` (32 hexadecimal characters). Both are optional as a pair. The workflow passes them as environment variables to Gradle; local builds can set the same environment variables. If neither is configured, manual credential entry remains available. Existing locally stored credentials and sessions take precedence.
 
-These are application identifiers, not a user's login codes or session keys. The values are embedded in the resulting APK and can be extracted from it. GitHub Secrets keep them out of source control, not out of the binary. Distribute only to intended recipients; never embed personal login tokens or session files. A public release requires its own appropriate application credentials and review of Telegram's API terms.
+These are application identifiers, not a user's login codes or session keys. The values are embedded in the resulting APK and can be extracted from it. GitHub Secrets keep them out of source control, not out of the binary. Publishing APKs on a public repository makes the application credentials extractable by anyone. Never embed personal login tokens or session files. A public release requires its own appropriate application credentials and review of Telegram's API terms.
 
 ## In-app updates from GitHub Actions
 
-This is opt-in publication, for public GitHub repositories only. Each successful default-branch build publishes a rolling `nightly` pre-release after the tests pass. Ordinary Actions artifacts remain available. No GitHub PAT or other GitHub credentials are embedded in Relay. A private repository requires a different authenticated distribution method; this client does not support one yet.
+This is opt-in publication, for public GitHub repositories only. Once `RELAY_PUBLISH_NIGHTLY=true` is set and persistent signing is configured, each successful default-branch build publishes a rolling `nightly` pre-release after the tests pass. Ordinary Actions artifacts remain available. No GitHub PAT or other GitHub credentials are embedded in Relay. A private repository requires a different authenticated distribution method; this client does not support one yet.
 
 ### One-time persistent signing
 
@@ -54,6 +54,15 @@ If the installed APK was signed with a different key, Android will refuse an in-
 Install the first persistently signed build manually. The app checks for updates after successful authentication on launch (can be disabled). The chat menu has `Updates` for manual checks, channel selection and automatic check settings. The default channel is nightly; stable reads the latest non-prerelease GitHub Release. To publish stable in the future, attach the same `relay-update.json` and all five matching APKs from a tested signed build to a normal release. Stable cannot downgrade a newer nightly. CI version codes increase with workflow run number/attempt, independent of the display version; keep the same workflow identity and use the same signing key for future stable releases. Do not distribute unsigned or differently signed APKs under the updater manifest.
 
 Relay selects a compatible ABI, downloads to a private cache, verifies declared size and SHA-256, APK package/version and signing certificate against the running app, then invokes Android's package installer. The user must confirm installation and may need to enable installation from this source. No silent installation. A failed or interrupted download is not installed. The rolling tag may briefly expose mixed assets during upload; the manifest is uploaded last and verification rejects mismatches. Retry after publication completes. Updater and Android installation have not yet been device tested.
+
+### Troubleshooting HTTP 404
+
+- The repository must be public for anonymous in-app update checks. Changing visibility alone does not publish an APK. GitHub Actions artifacts are not GitHub Releases assets.
+- In **Settings → Secrets and variables → Actions → Variables**, add repository variable `RELAY_PUBLISH_NIGHTLY` with value `true` (not a secret or environment-scoped variable). Configure the signing secrets above. Run a fresh workflow from the default branch and confirm that the separate `publish` job succeeds, rather than being skipped.
+- Open `https://github.com/OWNER/REPO/releases/tag/nightly` in a signed-out browser. The pre-release must contain `relay-update.json` and `relay-arm64-v8a.apk`, `relay-armeabi-v7a.apk`, `relay-x86.apk`, `relay-x86_64.apk`, `relay-universal.apk`. Confirm the JSON can be downloaded without authentication.
+- Check the repository API at `https://api.github.com/repos/OWNER/REPO` and the nightly release API at `https://api.github.com/repos/OWNER/REPO/releases/tags/nightly`. Replace OWNER/REPO with the actual repository name. `https://api.github.com/repos/OWNER/REPO/releases/latest` returns 404 until a non-draft, non-prerelease release exists. This is expected; use Nightly during development.
+- If a release exists but its manifest is missing, verify the publish job and wait until all uploads are finished. If GitHub release immutability prevents replacing nightly assets, the rolling release workflow cannot be used unchanged.
+- The Updates dialog in v0.1.4 shows the configured repository and distinguishes inaccessible repositories, unpublished channels and missing manifests. APK integrity, version and signing checks are unchanged. Existing v0.1.2/v0.1.3 installations can update once valid assets are published; no manual installation is needed solely to repair missing assets.
 
 ## First login and use
 
@@ -81,7 +90,7 @@ Recommended first physical tests: single small self-owned MP4; binary split of t
 
 ## Known limitations / next gates
 
-- v0.1.3 Android build and expanded diagnostics have not been executed in this environment. QR-first login and raw multipart playback work in user phone tests; the in-app updater, Android TV, cross-part seeks and low-RAM performance still need systematic device testing. No claim of production readiness.
+- v0.1.4 Android build and expanded updater diagnostics have not been executed in this environment. QR-first login and raw multipart playback work in user phone tests; the in-app updater, Android TV, cross-part seeks and low-RAM performance still need systematic device testing. No claim of production readiness.
 - Only one playback session, one active TDLib file request, no cross-part prefetch, no throughput-adaptive scheduling. Buffer target is not a strict memory limit.
 - TDLib manages the on-disk file cache. A finite download request does **not** imply a bounded total disk footprint; prior ranges may be retained. No eviction or low-storage guarantee yet. Stop cancels active downloads; clean storage using Android app management if needed (clear data also deletes the login).
 - No FFmpeg audio extension yet, so codec support depends on Media3 and device decoders. No mpv, external HTTP, RAR/7z/ZIP parsing, advanced gestures, incremental persistent catalog or global search yet.

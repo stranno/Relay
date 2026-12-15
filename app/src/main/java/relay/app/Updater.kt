@@ -26,12 +26,14 @@ class Updater(private val activity: Activity) {
     private var progress: ProgressDialog? = null
     private val repo = BuildConfig.UPDATE_REPO
     private data class Update(val code: Int, val version: String, val commit: String, val url: String, val sha: String, val size: Long)
+    private class HttpStatus(val code: Int, url: String) : IOException("GitHub HTTP $code: $url")
+    private class ChannelUnavailable(message: String) : IOException(message)
     private fun alive() = !activity.isFinishing && !activity.isDestroyed
     fun autoCheck() { if (prefs.getBoolean("automatic", true) && repo.isNotBlank()) check(false) }
     fun menu() {
         val stable = prefs.getBoolean("stable", false)
         val automatic = prefs.getBoolean("automatic", true)
-        AlertDialog.Builder(activity).setTitle("Relay / updates")
+        AlertDialog.Builder(activity).setTitle("Relay / updates\n${repo.ifBlank { "not configured" }}")
             .setItems(arrayOf("Check now (${if (stable) "stable" else "nightly"})", "Channel: ${if (stable) "stable" else "nightly"} — switch", "Check on launch: ${if (automatic) "on" else "off"} — toggle")) { _, which ->
                 when (which) {
                     0 -> check(true)
@@ -50,7 +52,7 @@ class Updater(private val activity: Activity) {
     private fun json(url: String): JSONObject {
         val c = connect(url)
         try {
-            if (c.responseCode != 200) throw IOException("GitHub HTTP ${c.responseCode}. Public repository and published assets required.")
+            if (c.responseCode != 200) throw HttpStatus(c.responseCode, url)
             return c.inputStream.use { input ->
                 val bytes = java.io.ByteArrayOutputStream(); val buf = ByteArray(8192)
                 while (true) { val n = input.read(buf); if (n < 0) break; if (bytes.size() + n > 1024*1024) throw IOException("Metadata too large"); bytes.write(buf, 0, n) }
@@ -61,11 +63,24 @@ class Updater(private val activity: Activity) {
     private fun findUpdate(stable: Boolean): Update? {
         require(repo.matches(Regex("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"))) { "No GitHub repository configured" }
         val endpoint = if (stable) "latest" else "tags/nightly"
-        val release = json("https://api.github.com/repos/$repo/releases/$endpoint")
+        val api = "https://api.github.com/repos/$repo"
+        val release = try { json("$api/releases/$endpoint") } catch (e: HttpStatus) {
+            if (e.code != 404) throw e
+            // A missing release and an inaccessible repository both return 404.
+            try { json(api) } catch (r: HttpStatus) {
+                if (r.code != 404) throw r
+                throw IOException("Repository $repo is not accessible without authentication (HTTP 404). Check visibility, owner and name.")
+            }
+            if (stable) throw ChannelUnavailable("No stable release published for $repo. Switch to Nightly to receive development builds.")
+            throw ChannelUnavailable("No nightly release published for $repo. Check Actions: the publish job must succeed on the default branch and repository variable RELAY_PUBLISH_NIGHTLY must be true.")
+        }
         val tag = release.getString("tag_name")
         require(!release.optBoolean("draft") && (!stable || !release.optBoolean("prerelease")))
         val base = "https://github.com/$repo/releases/download/${Uri.encode(tag)}"
-        val meta = json("$base/relay-update.json")
+        val meta = try { json("$base/relay-update.json") } catch (e: HttpStatus) {
+            if (e.code != 404) throw e
+            throw IOException("Release $tag exists in $repo, but relay-update.json is missing or inaccessible (HTTP 404). Check release assets and wait until publication completes.")
+        }
         require(meta.getInt("schema") == 1 && meta.getString("package") == activity.packageName) { "Invalid update manifest" }
         val code = meta.getInt("versionCode")
         if (code <= BuildConfig.VERSION_CODE) return null
@@ -93,7 +108,7 @@ class Updater(private val activity: Activity) {
                     else AlertDialog.Builder(activity).setTitle("New Relay build")
                         .setMessage("Installed: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})\nAvailable: ${update.version} (${update.code})\nCommit: ${update.commit}\nDownload: ${update.size / 1_000_000} MB")
                         .setNegativeButton("Later", null).setPositiveButton("Download & install") { _, _ -> download(update) }.show()
-                }.onFailure { if (manual) message("Update check failed", it.message ?: "Unknown error") }
+                }.onFailure { if (manual) message(if (it is ChannelUnavailable) "Updates" else "Update check failed", it.message ?: "Unknown error") }
             }
         }
     }
