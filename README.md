@@ -1,8 +1,8 @@
-# Relay — v0.1.1 (development preview)
+# Relay — v0.1.3 (development preview)
 
 Relay is an independent, text-first Android and Android TV media browser for files available to your own Telegram account. No metadata service, Firebase, analytics, cover art or proprietary app credentials. Use only material you are authorized to access.
 
-**Status:** v0.1.0 compiled and played individual and raw split Telegram files on a phone in user testing after CI and ListView fixes. v0.1.2 includes the previously untested QR-first login and a GitHub-based updater. Android builds, QR, updater and TV still require validation. The development environment has no Android SDK.
+**Status:** individual and raw split files play on a phone in user testing; QR-first login without manual API entry was confirmed in v0.1.2. v0.1.3 expands the diagnostic overlay, leaving the streaming engine, player configuration and updater unchanged. The new Android build, in-app update and TV behavior still require validation. The development environment has no Android SDK.
 
 ## Design
 
@@ -10,7 +10,7 @@ Relay is an independent, text-first Android and Android TV media browser for fil
 - TDLib official upstream Java/JNI API, via pinned community-built `io.github.tdlib-android:core:0.1.4` (no KTX wrapper). Minimum Android 8 (API 26), ARM32/ARM64/x86/x86-64 builds plus universal.
 - A standalone JVM core: `PieceMap`, `VirtualMedia.readAt` and `RangeReader`. Physical slices can omit container headers; the initial catalog supports raw splits only. No assembly of a complete file in memory or on disk.
 - Media3 1.6.1 progressive source with custom `DataSource`. Reads are limited to 64 KiB, TDLib requests up to 16 MiB per window, Media3 compressed sample buffer target 24 MiB (not a hard RAM cap). Direct reading from TDLib's local file, not a second application-level cache.
-- Normal Android PlayerView controls for touch and remote. Resume position in local private preferences. Diagnostic overlay (DBG or MENU key) reports process PSS, video size, buffered time and current physical file/byte.
+- Normal Android PlayerView controls for touch and remote. Resume position in local private preferences. Diagnostic overlay (DBG or MENU key) reports codec, decoder, frame rate, bitrate, dropped frames, sampled PSS/peak, RX throughput, read part, physical file/byte, allocated TDLib storage and rebuffering statistics.
 
 ## Build on GitHub (no credentials in the repository)
 
@@ -63,15 +63,25 @@ Relay selects a compatible ABI, downloads to a private cache, verifies declared 
 4. Select a media file to play. Binary parts must be named `Movie.mkv.001`, `Movie.mkv.002`, etc. Grouping rejects gaps or duplicate part numbers that can be detected; it cannot detect an absent trailing volume or a differently named release. It prompts before playing a numbered group. RAR/7z/ZIP are not treated as raw video parts.
 5. Tap the video for controls, or use the TV remote. `DBG` (or MENU key) displays diagnostic information. Resume state is saved when leaving the player.
 
+## Playback diagnostics (DBG)
+
+- Video/audio codec, declared frame rate, profile and track average bitrate where available; unavailable values are shown as `—`. The estimated whole-file bitrate is virtual file bytes divided by media duration (including audio and container overhead).
+- Actual video decoder name, hardware/software designation when exposed by Android 10+; older devices show unknown rather than assuming acceleration. Dropped video frames are accumulated from Media3 analytics.
+- PSS and sampled peak PSS: sampled roughly every two seconds over the active player instance, not a continuous maximum. RX current/average rates are app-UID received network bytes over the sample interval and session, not a measurement of file bitrate or TDLib-only traffic. They include other Relay network activity. Both use a monotonic clock.
+- `Part (read)` is the loader's current virtual read position, which can run ahead of the displayed video; the existing TDLib reader status shows its last observed physical file and range.
+- `TDLib files (allocated)` is the allocated disk space of regular files under `tdlib/files`, including complete and partial files from earlier sessions. Counts Linux 512-byte allocation blocks, not logical file lengths; excludes database files outside this directory. The background traversal runs at most every ten seconds while the overlay is visible and is approximate if files change during scanning. No new cache or deletion policy.
+- `Stalls` counts buffering while playback is requested after playback first begins, excluding initial startup, explicit seeks and paused buffering. Totals include an active stall. The counters reset when the player instance is recreated (including on return from background).
+- Diagnostics add one scheduled sampling thread per active player, released on stop. No extra TDLib requests, no new media buffers and no changes to download priorities or player settings.
+
 ## Verification
 
-Run `./test-core.sh` with Kotlin compiler and Java installed (Linux/macOS/WSL), or `gradle :core:verifyCore`. The standalone test suite exercises SHA-256 integrity, header/trailer slicing, 2,000 random seeks, boundaries, EOF, invalid input, grouping and 64-bit addressing including actual sparse-file reads. See `TEST-RESULTS.txt` for the execution log from this delivery.
+Run `./test-core.sh` with Kotlin compiler and Java installed (Linux/macOS/WSL), or `gradle :core:verifyCore`. The standalone test suite exercises SHA-256 integrity, header/trailer slicing, 2,000 random seeks, boundaries, EOF, invalid input, grouping and 64-bit addressing including actual sparse-file reads, plus RX rate and rebuffer counter tests. See `TEST-RESULTS.txt` for the execution log from this delivery.
 
 Recommended first physical tests: single small self-owned MP4; binary split of the same file; seek across a boundary; large raw split with >4 GiB virtual position; phone portrait/landscape; remote navigation; logout/relogin. Compare memory with `adb shell dumpsys meminfo relay.app`. Use a small test file before attempting a UHD remux.
 
 ## Known limitations / next gates
 
-- v0.1.2 Android build, revised login flow and updater have not been executed in this environment. Raw multipart playback works in initial phone tests; Android TV, cross-part seeks and low-RAM performance still need systematic device testing. No claim of production readiness.
+- v0.1.3 Android build and expanded diagnostics have not been executed in this environment. QR-first login and raw multipart playback work in user phone tests; the in-app updater, Android TV, cross-part seeks and low-RAM performance still need systematic device testing. No claim of production readiness.
 - Only one playback session, one active TDLib file request, no cross-part prefetch, no throughput-adaptive scheduling. Buffer target is not a strict memory limit.
 - TDLib manages the on-disk file cache. A finite download request does **not** imply a bounded total disk footprint; prior ranges may be retained. No eviction or low-storage guarantee yet. Stop cancels active downloads; clean storage using Android app management if needed (clear data also deletes the login).
 - No FFmpeg audio extension yet, so codec support depends on Media3 and device decoders. No mpv, external HTTP, RAR/7z/ZIP parsing, advanced gestures, incremental persistent catalog or global search yet.

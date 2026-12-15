@@ -6,7 +6,7 @@ require((relayApiId.isEmpty() && relayApiHash.isEmpty()) ||
     ((relayApiId.toIntOrNull() ?: 0) > 0 && relayApiHash.matches(Regex("[0-9a-fA-F]{32}")))) {
     "Set both RELAY_API_ID and RELAY_API_HASH to valid application credentials, or leave both unset."
 }
-val relayBuildCode = providers.environmentVariable("RELAY_BUILD_CODE").orElse("3").get().toInt()
+val relayBuildCode = providers.environmentVariable("RELAY_BUILD_CODE").orElse("4").get().toInt()
 val relayRepo = providers.environmentVariable("RELAY_UPDATE_REPO").orElse("").get().trim()
 require(relayRepo.isEmpty() || relayRepo.matches(Regex("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")))
 val signingPath = providers.environmentVariable("RELAY_SIGNING_PATH").orElse("").get()
@@ -27,7 +27,7 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = relayBuildCode
-        versionName = "0.1.2"
+        versionName = "0.1.3"
         buildConfigField("String", "UPDATE_REPO", "\"$relayRepo\"")
         buildConfigField("int", "TELEGRAM_API_ID", (relayApiId.toIntOrNull() ?: 0).toString())
         buildConfigField("String", "TELEGRAM_API_HASH", "\"$relayApiHash\"")

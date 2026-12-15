@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.3 — Expanded playback diagnostics
+
+- Add video/audio codec, profile, declared frame rate and bitrate, actual decoder name, hardware/software flag where supported, and dropped-frame counts.
+- Add sampled PSS and peak, app-UID RX throughput and session average, virtual read part, estimated whole-file bitrate, allocated TDLib media storage, buffering state and unplanned stall count/duration.
+- Sample resource metrics off the UI thread; no extra TDLib requests, playback buffer changes, cache policy changes or updater changes.
+- QR-first login and raw split playback confirmed by user on phone. First in-app update from 0.1.2, Android build and TV validation pending.
+- 12 standalone core checks passed, including two new diagnostic counter checks.
+
 ## 0.1.2 — GitHub updater
 
 - Includes all QR-first changes from 0.1.1 and prior fixes.

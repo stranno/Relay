@@ -4,7 +4,6 @@ import android.app.Activity
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.os.Debug
 import android.content.Context
 import android.graphics.Color
 import android.net.Uri
@@ -33,7 +32,7 @@ import java.io.EOFException
 import java.io.IOException
 
 @OptIn(UnstableApi::class)
-class VirtualDataSource(private val media: VirtualMedia): BaseDataSource(true) {
+class VirtualDataSource(private val media: VirtualMedia, private val head: ReadHead): BaseDataSource(true) {
     private var pos = 0L; private var remaining = 0L; private var opened = false; private var currentUri: Uri? = null
     override fun open(dataSpec: DataSpec): Long {
         transferInitializing(dataSpec)
@@ -44,6 +43,7 @@ class VirtualDataSource(private val media: VirtualMedia): BaseDataSource(true) {
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         if(length == 0) return 0
         if(remaining == 0L) return C.RESULT_END_OF_INPUT
+        head.position = pos
         val n = media.readAt(pos,buffer,offset,minOf(length.toLong(),remaining).toInt())
         if(n <= 0) throw EOFException("Premature stream end")
         pos += n; remaining -= n; bytesTransferred(n); return n
@@ -64,11 +64,12 @@ class PlayerActivity: Activity() {
     private var resume = 0L
     private var playWhenReady = true
     private var debug = false
+    private var diagnostics: PlaybackDiagnostics? = null
     private var key = ""
     private var name = ""
     private val ticker = object: Runnable {
         override fun run() {
-            if(debug) player?.let { p -> stats.text = "Media3 / ${name}\n${p.videoSize.width}x${p.videoSize.height} · PSS ${Debug.getPss()/1024} MiB\n${reader?.status}\nBuffered ${p.totalBufferedDuration/1000}s · ${map?.size?.div(1000000)} MB virtual" }
+            if (debug) player?.let { p -> diagnostics?.let { stats.text = it.text(p, name, reader?.status ?: "Idle") } }
             handler.postDelayed(this,1000)
         }
     }
@@ -84,22 +85,25 @@ class PlayerActivity: Activity() {
         val layout = FrameLayout(this)
         view = PlayerView(this).apply { useController = true; controllerShowTimeoutMs = 4000; setShowSubtitleButton(true); setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING); isFocusable = true }
         layout.addView(view,FrameLayout.LayoutParams(-1,-1))
-        stats = TextView(this).apply { setTextColor(Color.rgb(131,217,155)); setBackgroundColor(0xB0101418.toInt()); textSize = 13f; setPadding(12,12,12,12); visibility = android.view.View.GONE }
+        stats = TextView(this).apply { setTextColor(Color.rgb(131,217,155)); setBackgroundColor(0xB0101418.toInt()); textSize = 11f; typeface = android.graphics.Typeface.MONOSPACE; setPadding(12,12,12,12); visibility = android.view.View.GONE }
         layout.addView(stats,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.START))
         val debugButton = android.widget.Button(this).apply { text = "DBG"; textSize = 12f; contentDescription = "Toggle stream diagnostics"; setOnClickListener { toggleDebug() } }
         layout.addView(debugButton,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.END)); setContentView(layout)
         view.requestFocus()
     }
-    private fun toggleDebug() { debug = !debug; stats.visibility = if(debug) android.view.View.VISIBLE else android.view.View.GONE }
+    private fun toggleDebug() { debug = !debug; diagnostics?.visible = debug; if (debug) player?.let { p -> diagnostics?.let { stats.text = it.text(p, name, reader?.status ?: "Idle") } }; stats.visibility = if(debug) android.view.View.VISIBLE else android.view.View.GONE }
     override fun onStart() {
         super.onStart(); val m = map ?: return
         val r = TdRangeReader(); reader = r; val source = VirtualMedia(m,r); media = source
         val buffers = DefaultLoadControl.Builder().setBufferDurationsMs(3000,15000,1000,2000).setTargetBufferBytes(24*1024*1024).setPrioritizeTimeOverSizeThresholds(false).setBackBuffer(0,false).build()
         val p = ExoPlayer.Builder(this).setLoadControl(buffers).build(); player = p; view.player = p
+        val head = ReadHead()
+        val d = PlaybackDiagnostics(this, m, head); diagnostics = d; d.visible = debug
+        p.addAnalyticsListener(d); p.addListener(d)
         p.addListener(object:Player.Listener { override fun onPlayerError(error:PlaybackException) { android.app.AlertDialog.Builder(this@PlayerActivity).setTitle("Playback error").setMessage(error.message + "\n" + (error.cause?.message ?: "")).setPositiveButton("Close") { _,_ -> finish() }.show() } })
         val uri = Uri.Builder().scheme("relay").authority("stream").appendPath(name).build()
         val item = MediaItem.fromUri(uri)
-        p.setMediaSource(ProgressiveMediaSource.Factory(DataSource.Factory { VirtualDataSource(source) }).createMediaSource(item),resume)
+        p.setMediaSource(ProgressiveMediaSource.Factory(DataSource.Factory { VirtualDataSource(source, head) }).createMediaSource(item),resume)
         p.playWhenReady = playWhenReady; p.prepare(); handler.post(ticker)
     }
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -108,6 +112,7 @@ class PlayerActivity: Activity() {
     }
     override fun onStop() {
         handler.removeCallbacks(ticker)
+        diagnostics?.close(); diagnostics = null
         player?.let { p -> resume = if(p.playbackState == Player.STATE_ENDED) 0 else p.currentPosition.coerceAtLeast(0); playWhenReady = p.playWhenReady
             getSharedPreferences("history",Context.MODE_PRIVATE).edit().putLong(key,resume).apply()
             view.player = null

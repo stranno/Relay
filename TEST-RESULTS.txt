@@ -8,8 +8,8 @@ PASS raw grouping sorts parts; separate scopes
 PASS missing and duplicate parts rejected
 PASS premature physical EOF is error, not virtual EOF
 PASS closed stream rejects reads
-10 checks passed
-PASS update manifest: five ABI fixtures, sizes and SHA-256
-PASS missing APK rejected
-PASS workflow YAML, shell syntax and Android XML
-Android compilation, real GitHub publication and installation: not executed.
+PASS RX rate, session average, reset and unavailable counters
+PASS rebuffer metrics exclude startup, seeks and paused buffering
+12 checks passed
+
+Android compilation, diagnostics on device and in-app update: not executed in this environment.

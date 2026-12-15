@@ -67,5 +67,22 @@ fun main() {
         fails { v.readAt(0,ByteArray(1),0,1) }
     }
     test("closed stream rejects reads") { virtual.close(); fails { virtual.readAt(0,ByteArray(1),0,1) } }
+    test("RX rate, session average, reset and unavailable counters") {
+        val r = ReceiveRate(); check(r.sample(100, 1000).currentMbps == null)
+        check(r.sample(1000100, 2000).currentMbps == 8.0)
+        val s = r.sample(1000100, 3000); check(s.currentMbps == 0.0 && s.averageMbps == 4.0)
+        check(r.sample(0, 4000).currentMbps == null); check(r.sample(-1, 5000).averageMbps == null)
+    }
+    test("rebuffer metrics exclude startup, seeks and paused buffering") {
+        val r = RebufferStats()
+        r.update(0, false, true, false, true); check(r.count == 0)
+        r.update(1000, true, false, true, true)
+        r.update(2000, false, true, false, true); check(r.count == 1 && r.totalMs(2500) == 500L)
+        r.update(3000, true, false, true, true); check(r.totalMs(3500) == 1000L)
+        r.seek(4000); r.update(4100, false, true, false, true); r.update(5000, true, false, true, true)
+        r.update(6000, false, true, false, false); check(r.count == 1 && r.totalMs(7000) == 1000L)
+        r.update(7000, false, true, false, true); r.update(8000, false, true, false, false)
+        check(r.count == 2 && r.totalMs(9000) == 2000L)
+    }
     println("$passed checks passed")
 }
