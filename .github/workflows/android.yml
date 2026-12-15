@@ -29,6 +29,9 @@ jobs:
         shell: bash
         env:
           KEYSTORE_B64: ${{ secrets.RELAY_KEYSTORE_B64 }}
+          PUBLISH_NIGHTLY: ${{ vars.RELAY_PUBLISH_NIGHTLY }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          EXPECTED_CERT: ${{ vars.RELAY_SIGNING_CERT_SHA256 }}
           RELAY_KEYSTORE_PASSWORD: ${{ secrets.RELAY_KEYSTORE_PASSWORD }}
           RELAY_KEY_ALIAS: ${{ secrets.RELAY_KEY_ALIAS }}
           RELAY_KEY_PASSWORD: ${{ secrets.RELAY_KEY_PASSWORD }}
@@ -38,6 +41,10 @@ jobs:
           test "$GITHUB_RUN_ATTEMPT" -lt 100
           echo "RELAY_BUILD_CODE=$code" >> "$GITHUB_ENV"
           echo "RELAY_UPDATE_REPO=$GITHUB_REPOSITORY" >> "$GITHUB_ENV"
+          if [[ "$GITHUB_EVENT_NAME" != pull_request && "$GITHUB_REF_NAME" == "$DEFAULT_BRANCH" && "$PUBLISH_NIGHTLY" == true ]]; then
+            [[ -n "$KEYSTORE_B64" ]] || { echo '::error::RELAY_KEYSTORE_B64 is required for nightly publication'; exit 1; }
+            [[ -n "$EXPECTED_CERT" ]] || { echo '::error::Set Actions variable RELAY_SIGNING_CERT_SHA256 to the local keystore certificate SHA-256'; exit 1; }
+          fi
           if [[ -n "$KEYSTORE_B64" ]]; then
             test -n "$RELAY_KEYSTORE_PASSWORD"
             test -n "$RELAY_KEY_ALIAS"
@@ -53,6 +60,15 @@ jobs:
           RELAY_KEYSTORE_PASSWORD: ${{ secrets.RELAY_KEYSTORE_PASSWORD }}
           RELAY_KEY_ALIAS: ${{ secrets.RELAY_KEY_ALIAS }}
           RELAY_KEY_PASSWORD: ${{ secrets.RELAY_KEY_PASSWORD }}
+      - name: Verify and enforce final APK signing
+        if: env.RELAY_SIGNING_PATH != ''
+        shell: bash
+        env:
+          RELAY_KEYSTORE_PASSWORD: ${{ secrets.RELAY_KEYSTORE_PASSWORD }}
+          RELAY_KEY_ALIAS: ${{ secrets.RELAY_KEY_ALIAS }}
+          RELAY_KEY_PASSWORD: ${{ secrets.RELAY_KEY_PASSWORD }}
+          EXPECTED_CERT: ${{ vars.RELAY_SIGNING_CERT_SHA256 }}
+        run: bash .github/scripts/verify_signing.sh app/build/outputs/apk/debug
       - uses: actions/upload-artifact@v4
         with:
           name: relay-debug-apks
@@ -76,6 +92,7 @@ jobs:
         if: github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch && vars.RELAY_PUBLISH_NIGHTLY == 'true'
         run: |
           test -n "${RELAY_SIGNING_PATH:-}" || { echo 'Persistent signing key required'; exit 1; }
+          test -n "${RELAY_VERIFIED_CERT_SHA256:-}" || { echo "APK signing has not been verified"; exit 1; }
           python3 .github/scripts/update_manifest.py app/build/outputs/apk/debug update-assets
       - uses: actions/upload-artifact@v4
         if: github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch && vars.RELAY_PUBLISH_NIGHTLY == 'true'
@@ -112,6 +129,7 @@ jobs:
               echo 'Refusing to replace nightly with an older or identical build.'
               exit 0
             fi
+            python3 -c 'import json,sys; old,new=[json.load(open(p)) for p in sys.argv[1:]]; previous=old.get("signingCertSha256"); current=new["signingCertSha256"]; sys.exit("Refusing to replace nightly: signing certificate changed" if previous and previous != current else 0)' previous-update/relay-update.json update-assets/relay-update.json
           fi
           gh release upload nightly update-assets/*.apk --repo "$GITHUB_REPOSITORY" --clobber
           gh release upload nightly update-assets/relay-update.json --repo "$GITHUB_REPOSITORY" --clobber

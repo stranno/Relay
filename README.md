@@ -1,8 +1,8 @@
-# Relay — v0.1.4 (development preview)
+# Relay — v0.1.5 (development preview)
 
 Relay is an independent, text-first Android and Android TV media browser for files available to your own Telegram account. No metadata service, Firebase, analytics, cover art or proprietary app credentials. Use only material you are authorized to access.
 
-**Status:** individual and raw split files play on a phone in user testing; QR-first login without manual API entry was confirmed in v0.1.2. v0.1.3 expands the diagnostic overlay; v0.1.4 clarifies updater errors and nightly publication requirements. In-app updates currently return HTTP 404 in user testing; the exact missing resource has not yet been confirmed. Android TV behavior still requires validation. The development environment has no Android SDK.
+**Status:** individual and raw split files play on a phone in user testing; QR-first login without manual API entry was confirmed in v0.1.2. v0.1.3 expands the diagnostic overlay; v0.1.4 clarifies updater errors and nightly publication requirements. The nightly is reachable in user testing; APKs from successive builds have reported different signing certificates. v0.1.5 enforces a pinned certificate before publishing; the new workflow still requires live validation. Android TV behavior still requires validation. The development environment has no Android SDK.
 
 ## Design
 
@@ -29,7 +29,7 @@ These are application identifiers, not a user's login codes or session keys. The
 
 ## In-app updates from GitHub Actions
 
-This is opt-in publication, for public GitHub repositories only. Once `RELAY_PUBLISH_NIGHTLY=true` is set and persistent signing is configured, each successful default-branch build publishes a rolling `nightly` pre-release after the tests pass. Ordinary Actions artifacts remain available. No GitHub PAT or other GitHub credentials are embedded in Relay. A private repository requires a different authenticated distribution method; this client does not support one yet.
+This is opt-in publication, for public GitHub repositories only. Once `RELAY_PUBLISH_NIGHTLY=true` is set and persistent signing and the certificate fingerprint are configured, each successful default-branch build publishes a rolling `nightly` pre-release after the tests pass. Ordinary Actions artifacts remain available. No GitHub PAT or other GitHub credentials are embedded in Relay. A private repository requires a different authenticated distribution method; this client does not support one yet.
 
 ### One-time persistent signing
 
@@ -46,6 +46,14 @@ Keep the keystore and passwords securely backed up offline. Never commit them. I
 ```
 
 Add repository Actions secrets: `RELAY_KEYSTORE_B64` (clipboard contents), `RELAY_KEYSTORE_PASSWORD`, `RELAY_KEY_ALIAS` (`relay` if the command above was used), `RELAY_KEY_PASSWORD` (the key password). Add the optional Telegram credentials described above. Under **Settings → Secrets and variables → Actions → Variables**, add `RELAY_PUBLISH_NIGHTLY` with value `true` to enable publication. The publish job uses the short-lived workflow `GITHUB_TOKEN` with contents write permission; no PAT needed. Do not enable publication if you do not want the binary distributed to everyone who can access that repository. Immutable releases must not be enabled for the rolling nightly tag.
+
+Use the **existing** keystore (do not generate another one) to obtain the certificate fingerprint:
+
+```sh
+keytool -list -v -keystore relay-signing.jks -alias relay
+```
+
+Copy only the certificate's SHA256 fingerprint (colons are accepted) to repository Actions **variable** `RELAY_SIGNING_CERT_SHA256`. It is public certificate metadata, not a secret. The workflow requires this pin for nightly publication, compares it with the certificate in the decoded keystore and verifies all five APKs with Android Build Tools `apksigner`. If Gradle used a different signer, CI re-signs the APK with the configured key and verifies it again before uploading artifacts or computing the update manifest. The Actions summary reports the certificate fingerprint; the manifest records it and subsequent verified nightly publications reject changes to it. Do not change the pin to work around an unexplained mismatch.
 
 If the installed APK was signed with a different key, Android will refuse an in-place update. You may need to uninstall it and log in one last time, losing local app data. If you have the exact old private signing key, reuse it instead. Keep the same key and application ID for all later builds. Debug builds are for development; do not treat them as production releases.
 
@@ -90,7 +98,7 @@ Recommended first physical tests: single small self-owned MP4; binary split of t
 
 ## Known limitations / next gates
 
-- v0.1.4 Android build and expanded updater diagnostics have not been executed in this environment. QR-first login and raw multipart playback work in user phone tests; the in-app updater, Android TV, cross-part seeks and low-RAM performance still need systematic device testing. No claim of production readiness.
+- v0.1.5 Android build and APK signing enforcement have not been executed with Android Build Tools in this environment. QR-first login and raw multipart playback work in user phone tests; the in-app updater, Android TV, cross-part seeks and low-RAM performance still need systematic device testing. No claim of production readiness.
 - Only one playback session, one active TDLib file request, no cross-part prefetch, no throughput-adaptive scheduling. Buffer target is not a strict memory limit.
 - TDLib manages the on-disk file cache. A finite download request does **not** imply a bounded total disk footprint; prior ranges may be retained. No eviction or low-storage guarantee yet. Stop cancels active downloads; clean storage using Android app management if needed (clear data also deletes the login).
 - No FFmpeg audio extension yet, so codec support depends on Media3 and device decoders. No mpv, external HTTP, RAR/7z/ZIP parsing, advanced gestures, incremental persistent catalog or global search yet.

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.5 — Persistent signing enforcement
+
+- Require the local certificate SHA-256 pin for nightly publication.
+- Verify all five APKs against the configured keystore; re-sign unexpected Gradle outputs and verify again before artifact upload.
+- Report certificate fingerprints in CI and include the verified signer in the update manifest. Reject subsequent nightly signer changes.
+- Document signing setup and the one-time migration from mismatched certificates. No streaming or player changes. Live Android signing and publication still require validation.
+
 ## 0.1.4 — Update publication diagnostics
 
 - Distinguish inaccessible repositories, unpublished stable/nightly channels and missing release manifests. Show the configured repository in Updates.
