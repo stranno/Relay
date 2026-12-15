@@ -141,7 +141,15 @@ object HistorySync {
         checkAccount(c,a)
         val outDir = File(c.cacheDir,"relay-history-out/$digest").apply { mkdirs() }
         val file = File(outDir,"relay-history-$id.json"); file.writeText(own,Charsets.UTF_8)
-        val content = TdApi.InputMessageDocument().apply { document = TdApi.InputFileLocal(file.absolutePath); disableContentTypeDetection = true; caption = TdApi.FormattedText("$MARKER $id", emptyArray()) }
+        val inputDocument = TdApi.InputDocument().apply {
+            document = TdApi.InputFileLocal(file.absolutePath)
+            thumbnail = null
+            disableContentTypeDetection = true
+        }
+        val content = TdApi.InputMessageDocument().apply {
+            document = inputDocument
+            caption = TdApi.FormattedText("$MARKER $id", emptyArray())
+        }
         val previous = snapshots[id]
         if(previous != null) {
             val edited = Telegram.call(TdApi.EditMessageMedia(chat,previous.id,null,content)) as TdApi.Message
