@@ -118,7 +118,7 @@ class PlayerActivity: Activity() {
         layout.addView(stats,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.START))
         clock = TextView(this).apply {
             setTextColor(Color.WHITE)
-            textSize = 26f
+            textSize = 19.5f
             // Use the system Droid Sans Mono when available, without bundling a font.
             // OEMs may omit or replace the file; retain Android's monospace fallback.
             typeface = runCatching {

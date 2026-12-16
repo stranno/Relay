@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.11 — Adjacent browser panels and smaller clock
+
+- Show chats and topics, then topics and files, in the existing two-pane layout. Retain chats and files for non-forum chats and the single-column layout on narrow screens. Mark the active topic independently of D-pad focus; selecting another topic opens it directly, while selecting the current topic preserves the loaded index. Back restores the preceding level.
+- Reduce the clock from 26sp to 19.5sp (50% larger than the original 13sp), retaining its white, background-free Droid Sans Mono styling.
+- Prevent topic changes during an active catalog request. No changes to playback, streaming, TDLib, history sync, signing or updater.
+
 ## 0.1.10 — Playback overlay preferences
 
 - Add independent persistent DBG and Clock switches to the main chat menu (Playback overlays). Remove both in-player toggle buttons and the old MENU-key DBG shortcut.

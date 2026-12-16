@@ -324,13 +324,22 @@ class MainActivity : Activity() {
         }
         val layout = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         body.addView(layout,LinearLayout.LayoutParams(-1,0,1f))
-        val side = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(text("# CHATS",14f,green)) }
+        // Show adjacent hierarchy levels, not the root chat list at every depth.
+        val topicSidebar = screen == "files" && topic != null && topics.isNotEmpty()
+        val side = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(text(if(topicSidebar) "# TOPICS" else "# CHATS",14f,green)) }
         val main = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(text(if(screen == "topics") "# TOPICS" else "# FILES",14f,green)) }
         layout.addView(side,LinearLayout.LayoutParams(0,-1,1f)); layout.addView(main,LinearLayout.LayoutParams(0,-1,2f))
-        val activeChatIndex = chats.indexOfFirst { it.id == chat?.id }.coerceAtLeast(0)
-        val sidebar = rows(side,chats.map { c -> Row(c.title,current = c.id == chat?.id) { openChat(c) } },false,sideFocus ?: activeChatIndex)
+        val sideRows = if(topicSidebar) topics.map { t ->
+            Row(t.name,current = t.id == topic?.id) {
+                // Selecting the active topic must not discard the loaded file index.
+                if(t.id == topic?.id) listView?.let { focusContent(it) } else openFiles(t)
+            }
+        } else chats.map { c -> Row(c.title,current = c.id == chat?.id) { openChat(c) } }
+        val activeIndex = if(topicSidebar) topics.indexOfFirst { it.id == topic?.id }
+            else chats.indexOfFirst { it.id == chat?.id }
+        val sidebar = rows(side,sideRows,false,sideFocus ?: activeIndex.coerceAtLeast(0))
         val primary = rows(main,right)
-        if(right.isNotEmpty() && chats.isNotEmpty()) { sidebar.nextFocusRightId = primary.id; primary.nextFocusLeftId = sidebar.id }
+        if(right.isNotEmpty() && sideRows.isNotEmpty()) { sidebar.nextFocusRightId = primary.id; primary.nextFocusLeftId = sidebar.id }
         if(focusContentOnNextRender && right.isNotEmpty()) focusContent(primary)
         else if(sideFocus != null && !sidebar.isInTouchMode && sidebar.count > 0) sidebar.requestFocus()
     }
@@ -394,6 +403,7 @@ class MainActivity : Activity() {
         splitBody(topics.map { t -> Row(t.name,current = t.id == topic?.id) { openFiles(t) } })
     }
     private fun openFiles(t: Telegram.Topic?) {
+        if (busy) return
         token++; topic = t; screen = "files"; files.clear(); from = 0; exhausted = false; query = ""; savedPosition = 0; entries = emptyList(); focusContentOnNextRender = true; showFiles(); scan()
     }
     private fun scan() {
