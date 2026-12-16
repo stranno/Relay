@@ -1,8 +1,29 @@
-# Relay — v0.1.16 (development preview)
+# Relay
 
 Relay is an independent, text-first Android and Android TV media browser for files available to your own Telegram account. No metadata service, Firebase, analytics, cover art or proprietary app credentials. Use only material you are authorized to access.
 
-**Status:** individual and raw split files, QR-first login and Saved Messages history upload work in user phone tests. v0.1.5 enforces a pinned signing certificate; v0.1.6 adds optional cross-device history; v0.1.7 adds immersive playback and progress bars in file listings and History; v0.1.8 adds the optional playback clock and event-driven TDLib network recovery; v0.1.9 separates the active chat marker from D-pad focus and directs navigation to the content panel. v0.1.10 moves both playback overlay preferences to the main menu and simplifies the clock. The user confirmed that the earlier two-pane selection issue is resolved. v0.1.11 displays adjacent hierarchy levels in wide layouts and reduces the clock size. v0.1.12 increases the Media3 buffer duration, adds explicit root-Back shutdown and native mobile picture-in-picture. v0.1.13 adds native PiP playback actions. v0.1.14 adds mobile brightness/volume gestures and best-effort TDLib media-cache recycling. v0.1.15 improves gesture feedback and reduces cache-related playback latency; the user confirmed substantially improved streaming and gesture feedback. v0.1.16 replaces automatic media chat filtering with manual, account-local favorites and hidden chats. The user confirmed PiP and explicit root-Back shutdown on a OnePlus 12 in v0.1.12. Basic playback on a Xiaomi Google TV has been reported working; low-RAM Fire TV testing is pending. The new UI, cross-device merge behavior, in-app updater and Android TV/low-RAM performance still require systematic device validation. The development environment has no Android SDK.
+**Current stable release:** [v0.1.16](https://github.com/stranno/Relay/releases/tag/v0.1.16). Phone and basic Android TV playback have been tested, including raw binary splits, QR login, history synchronization, picture-in-picture and touch gestures. Dedicated testing on low-memory Fire TV devices is pending. See [CHANGELOG.md](CHANGELOG.md) for the version history.
+
+## Download and installation
+
+Android 8.0 (API 26) or later is required.
+
+- **Android / Android TV:** [Download the latest stable APK (universal)](https://github.com/stranno/Relay/releases/latest/download/relay-universal.apk).
+- **Architecture-specific APKs:** [Latest stable release](https://github.com/stranno/Relay/releases/latest) (ARM64, ARM32, x86 and x86-64).
+- **Development builds:** [Nightly pre-release](https://github.com/stranno/Relay/releases/tag/nightly).
+
+### Android TV / Fire TV via Downloader
+
+**Downloader code: [`7045098`](https://go.aftvnews.com/7045098)**
+
+1. Install Downloader by AFTVnews on your device.
+2. Enter **`7045098`** in Downloader.
+3. Select **Go**, allow installation from Downloader if Android prompts you, and install Relay.
+4. Delete the downloaded APK from Downloader after installation to reclaim disk space.
+
+Alternatively, enter the [permanent APK download URL](https://github.com/stranno/Relay/releases/latest/download/relay-universal.apk) directly. The code points to this URL, which serves the universal APK of the latest stable release, provided the asset name stays unchanged. Relay includes its own updater; open **Updates** and select **Stable** to follow stable releases, or **Nightly** for development builds (the default).
+
+**Supported media:** individual media files and raw binary splits such as `Movie.mkv.001`, `Movie.mkv.002`, etc. RAR, 7z and ZIP archives are not supported yet. Fire TV compatibility and performance on low-memory devices have not been fully validated.
 
 ## Design
 
@@ -62,9 +83,9 @@ If the installed APK was signed with a different key, Android will refuse an in-
 
 ### Updating
 
-Install the first persistently signed build manually. The app checks for updates after successful authentication on launch (can be disabled). The chat menu has `Updates` for manual checks, channel selection and automatic check settings. The default channel is nightly; stable reads the latest non-prerelease GitHub Release. To publish stable in the future, attach the same `relay-update.json` and all five matching APKs from a tested signed build to a normal release. Stable cannot downgrade a newer nightly. CI version codes increase with workflow run number/attempt, independent of the display version; keep the same workflow identity and use the same signing key for future stable releases. Do not distribute unsigned or differently signed APKs under the updater manifest.
+Install the first persistently signed build manually. The app checks for updates after successful authentication on launch (can be disabled). The chat menu has `Updates` for manual checks, channel selection and automatic check settings. The default channel is nightly; stable reads the latest non-prerelease GitHub Release. To publish subsequent stable releases, attach the same `relay-update.json` and all five matching APKs from a tested signed build to a normal release. Stable cannot downgrade a newer nightly. CI version codes increase with workflow run number/attempt, independent of the display version; keep the same workflow identity and use the same signing key for future stable releases. Do not distribute unsigned or differently signed APKs under the updater manifest.
 
-Relay selects a compatible ABI, downloads to a private cache, verifies declared size and SHA-256, APK package/version and signing certificate against the running app, then invokes Android's package installer. The user must confirm installation and may need to enable installation from this source. No silent installation. A failed or interrupted download is not installed. The rolling tag may briefly expose mixed assets during upload; the manifest is uploaded last and verification rejects mismatches. Retry after publication completes. Updater and Android installation have not yet been device tested.
+Relay selects a compatible ABI, downloads to a private cache, verifies declared size and SHA-256, APK package/version and signing certificate against the running app, then invokes Android's package installer. The user must confirm installation and may need to enable installation from this source. No silent installation. A failed or interrupted download is not installed. The rolling tag may briefly expose mixed assets during upload; the manifest is uploaded last and verification rejects mismatches. Retry after publication completes. In-app updates have been reported working; further testing across devices and release channels is recommended.
 
 ### Troubleshooting HTTP 404
 
@@ -75,9 +96,9 @@ Relay selects a compatible ABI, downloads to a private cache, verifies declared 
 - If a release exists but its manifest is missing, verify the publish job and wait until all uploads are finished. If GitHub release immutability prevents replacing nightly assets, the rolling release workflow cannot be used unchanged.
 - The Updates dialog in v0.1.4 shows the configured repository and distinguishes inaccessible repositories, unpublished channels and missing manifests. APK integrity, version and signing checks are unchanged. Existing v0.1.2/v0.1.3 installations can update once valid assets are published; no manual installation is needed solely to repair missing assets.
 
-### First installation via Downloader (Android TV / Fire TV)
+### Publishing stable releases (maintainers)
 
-Publish a tested, persistently signed build as a regular GitHub Release (not a prerelease), with the exact five `relay-*.apk` assets and their matching `relay-update.json` from the same `relay-update-assets` Actions artifact. Tag the commit that was actually built. Keep the nightly release separate. The universal stable APK has a version-independent URL: `https://github.com/stranno/Relay/releases/latest/download/relay-universal.apk`. Confirm the URL works anonymously before submitting it at https://go.aftvnews.com/ to obtain a numeric Downloader code. Keep the APK asset name unchanged in future stable releases. In Downloader, enter the numeric code, allow installation from that app if prompted, install the APK and delete the downloaded installer to reclaim storage. The stable channel in Relay's Updates menu follows normal releases; nightly remains the default. Do not copy a newer nightly manifest onto an older release.
+Publish a tested, persistently signed build as a regular GitHub Release (not a prerelease), with the exact five `relay-*.apk` assets and their matching `relay-update.json` from the same `relay-update-assets` Actions artifact. Tag the commit that was actually built. Keep the nightly release separate. Keep `relay-universal.apk` as the universal asset name so that the permanent URL and the existing Downloader short code continue to work across stable releases. Do not copy a newer nightly manifest onto an older release.
 
 ## First login and use
 
@@ -148,4 +169,4 @@ Recommended first physical tests: single small self-owned MP4; binary split of t
 - Media3 (Apache 2.0): https://github.com/androidx/media
 - ZXing (Apache 2.0), used only for authentication QR: https://github.com/zxing/zxing
 
-Source-only development preview. No license for redistribution of Relay's own source has been selected yet; choose one before publishing. Retain all applicable upstream notices and licenses when distributing binaries.
+Relay APKs are distributed through GitHub Releases. No license for redistribution of Relay's own source has been selected in this documentation; public availability does not itself grant redistribution rights. Retain all applicable upstream notices and licenses when distributing binaries.
