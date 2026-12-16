@@ -3,6 +3,13 @@ package relay.app
 import android.app.Activity
 import android.app.ActivityManager
 import android.app.PictureInPictureParams
+import android.app.PendingIntent
+import android.app.RemoteAction
+import android.content.BroadcastReceiver
+import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.drawable.Icon
+import androidx.core.content.ContextCompat
 import android.content.pm.PackageManager
 import android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
 import android.os.Build
@@ -41,6 +48,7 @@ import relay.core.PieceMap
 import relay.core.VirtualMedia
 import relay.core.remainingPlaybackMs
 import relay.core.projectedEndMs
+import relay.core.pipSeekPosition
 import java.util.Date
 import java.time.Instant
 import java.time.ZoneId
@@ -83,6 +91,31 @@ class PlayerActivity: Activity() {
     private var autoPip = false
     private var lastPipAuto: Boolean? = null
     private var lastPipRatio: Rational? = null
+    private data class PipControls(val pause: Boolean, val canPlayPause: Boolean, val canSeek: Boolean)
+    private var lastPipControls: PipControls? = null
+    // Unique per player instance; old PiP actions cannot address a new player.
+    private val pipControlAction = "relay.app.PIP_CONTROL.${java.util.UUID.randomUUID()}"
+    private var pipReceiverRegistered = false
+    private val pipReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != pipControlAction || !isInPictureInPictureMode || leaving || isFinishing) return
+            val p = player ?: return
+            when (intent.getIntExtra("control", 0)) {
+                1, 3 -> if (p.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)) {
+                    val forward = intent.getIntExtra("control", 0) == 3
+                    p.seekTo(pipSeekPosition(p.currentPosition, p.duration, forward))
+                }
+                2 -> if (p.isCommandAvailable(Player.COMMAND_PLAY_PAUSE)) {
+                    if (p.playWhenReady && p.playbackState != Player.STATE_ENDED) p.pause()
+                    else {
+                        if (p.playbackState == Player.STATE_ENDED && p.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)) p.seekTo(0L)
+                        p.play()
+                    }
+                }
+            }
+            updatePip()
+        }
+    }
     private var leaving = false
     companion object {
         private var current = java.lang.ref.WeakReference<PlayerActivity>(null)
@@ -160,6 +193,10 @@ class PlayerActivity: Activity() {
         }
         layout.addView(clock,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.END).apply { topMargin = dp(16); marginEnd = dp(20) })
         setContentView(layout)
+        if (pipAvailable) {
+            ContextCompat.registerReceiver(this, pipReceiver, IntentFilter(pipControlAction), ContextCompat.RECEIVER_NOT_EXPORTED)
+            pipReceiverRegistered = true
+        }
         if (showClock) updateClock()
         view.requestFocus()
         enterImmersiveMode()
@@ -197,15 +234,43 @@ class PlayerActivity: Activity() {
         val ratio = if (v.height > 0) v.width.toDouble() * v.pixelWidthHeightRatio / v.height else 0.0
         return if (ratio.isFinite() && ratio > 0) Rational((ratio.coerceIn(1.0/2.39,2.39)*1000).toInt().coerceAtLeast(419),1000) else Rational(16,9)
     }
+    private fun pipControls(): PipControls? = player?.let { p ->
+        PipControls(p.playWhenReady && p.playbackState != Player.STATE_ENDED,
+            p.isCommandAvailable(Player.COMMAND_PLAY_PAUSE),
+            p.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM))
+    }
+    private fun pipAction(code: Int, icon: Int, title: String, enabled: Boolean): RemoteAction {
+        val intent = Intent(pipControlAction).setPackage(packageName).putExtra("control", code)
+        val pending = PendingIntent.getBroadcast(this, code, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        return RemoteAction(Icon.createWithResource(this, icon), title, title, pending).apply { setEnabled(enabled) }
+    }
+    private fun pipActions(controls: PipControls?): List<RemoteAction> {
+        if (controls == null || leaving || !pipReceiverRegistered) return emptyList()
+        val toggle = pipAction(2, if (controls.pause) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+            if (controls.pause) "Pause" else "Play", controls.canPlayPause)
+        val rewind = pipAction(1, android.R.drawable.ic_media_rew, "Back 10 seconds", controls.canSeek)
+        val forward = pipAction(3, android.R.drawable.ic_media_ff, "Forward 10 seconds", controls.canSeek)
+        // Prefer play/pause if an OEM exposes fewer than three action slots.
+        return when (maxNumPictureInPictureActions) {
+            0 -> emptyList()
+            1 -> listOf(toggle)
+            2 -> listOf(toggle, forward)
+            else -> listOf(rewind, toggle, forward)
+        }
+    }
     private fun pipParams(automatic: Boolean): PictureInPictureParams = PictureInPictureParams.Builder().apply {
         setAspectRatio(pipRatio())
+        setActions(pipActions(pipControls()))
         if (Build.VERSION.SDK_INT >= 31) setAutoEnterEnabled(automatic)
     }.build()
     private fun updatePip() {
-        if (!pipAvailable || Build.VERSION.SDK_INT < 31) return
-        val wanted = pipWanted(); val ratio = pipRatio()
-        if (wanted == lastPipAuto && ratio == lastPipRatio) return
-        runCatching { setPictureInPictureParams(pipParams(wanted)); lastPipAuto = wanted; lastPipRatio = ratio }
+        if (!pipAvailable) return
+        val wanted = pipWanted(); val ratio = pipRatio(); val controls = if (leaving) null else pipControls()
+        if (wanted == lastPipAuto && ratio == lastPipRatio && controls == lastPipControls) return
+        runCatching {
+            setPictureInPictureParams(pipParams(wanted))
+            lastPipAuto = wanted; lastPipRatio = ratio; lastPipControls = controls
+        }
     }
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
@@ -288,7 +353,12 @@ class PlayerActivity: Activity() {
         super.onStop()
     }
     override fun onDestroy() {
+        leaving = true
         stopPlayback()
+        if (pipReceiverRegistered) {
+            unregisterReceiver(pipReceiver)
+            pipReceiverRegistered = false
+        }
         if (current.get() === this) current.clear()
         super.onDestroy()
     }

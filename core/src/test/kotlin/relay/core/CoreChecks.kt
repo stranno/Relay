@@ -146,5 +146,14 @@ fun main() {
         check(BufferPolicy.forDevice(false,0) == low)
         check(BufferPolicy.forDevice(false,4*gib).targetBytes == 48*1024*1024)
     }
+    test("PiP ten-second seeks clamp to media boundaries and avoid overflow") {
+        check(pipSeekPosition(25000,60000,false) == 15000L)
+        check(pipSeekPosition(25000,60000,true) == 35000L)
+        check(pipSeekPosition(3000,60000,false) == 0L)
+        check(pipSeekPosition(58000,60000,true) == 60000L)
+        check(pipSeekPosition(25000,-9223372036854775807L,true) == 35000L)
+        check(pipSeekPosition(Long.MAX_VALUE-1,Long.MAX_VALUE,true) == Long.MAX_VALUE)
+        check(pipSeekPosition(-1,60000,false) == 0L)
+    }
     println("$passed checks passed")
 }

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.13 — Native PiP playback actions
+
+- Add native PiP rewind 10 seconds, play/pause and forward 10 seconds through RemoteAction and immutable PendingIntent callbacks to the existing Media3 player. Update actions when playback state or available commands change; prioritize play/pause on devices with fewer action slots.
+- Scope the non-exported receiver to the active player instance and release it on destruction. Support Android 8–11 manual entry and Android 12+ auto-entry. No additional permissions, services or dependencies.
+- Preserve the existing buffer policy, TV behavior, history sync, streaming, signing and updater. Storage cleanup and touch gestures are not included in this release.
+
 ## 0.1.12 — Adaptive buffering, explicit exit and mobile PiP
 
 - Increase Media3 buffering to 6–30 seconds (1 second startup, 3 seconds after rebuffering). Target 48 MiB of sample data on normal devices and preserve 24 MiB on low-RAM devices or devices with at most 2 GiB. Keep byte-target prioritization, the 16 MiB TDLib request window and zero back buffer.
