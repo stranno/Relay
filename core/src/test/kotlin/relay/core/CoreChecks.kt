@@ -109,5 +109,16 @@ fun main() {
         check(mergeHistory(listOf(a,b)).single() == b)
         check(mergeHistory(listOf(a,a)).single() == a)
     }
+    test("display progress handles unplayed, unknown duration, completion and rewinds") {
+        val r = HistoryRecord("a","A",45,100,1000,"a",false)
+        check(progressPercent(null) == 0)
+        check(progressPercent(r) == 45)
+        check(progressPercent(r.copy(position=5)) == 5)
+        check(progressPercent(r.copy(duration=0)) == null)
+        check(progressPercent(r.copy(position=0,duration=0,completed=true)) == 100)
+        check(progressPercent(r.copy(position=110)) == 100)
+        check(progressPercent(r.copy(position=-1)) == 0)
+        check(progressPercent(r.copy(position=Long.MAX_VALUE-1,duration=Long.MAX_VALUE)) == 99)
+    }
     println("$passed checks passed")
 }

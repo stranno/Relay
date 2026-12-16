@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
 import android.view.Gravity
@@ -13,6 +14,9 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.annotation.OptIn
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -96,7 +100,7 @@ class PlayerActivity: Activity() {
         stableKey = intent.getStringExtra("historyKey")
         resume = stableKey?.let { HistorySync.position(this,it) } ?: getSharedPreferences("history",Context.MODE_PRIVATE).getLong(key,0)
         lastSaved = resume; lastSavedAt = android.os.SystemClock.elapsedRealtime(); lastUploadAt = lastSavedAt
-        val layout = FrameLayout(this)
+        val layout = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         view = PlayerView(this).apply { useController = true; controllerShowTimeoutMs = 4000; setShowSubtitleButton(true); setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING); isFocusable = true }
         layout.addView(view,FrameLayout.LayoutParams(-1,-1))
         stats = TextView(this).apply { setTextColor(Color.rgb(131,217,155)); setBackgroundColor(0xB0101418.toInt()); textSize = 11f; typeface = android.graphics.Typeface.MONOSPACE; setPadding(12,12,12,12); visibility = android.view.View.GONE }
@@ -104,6 +108,23 @@ class PlayerActivity: Activity() {
         val debugButton = android.widget.Button(this).apply { text = "DBG"; textSize = 12f; contentDescription = "Toggle stream diagnostics"; setOnClickListener { toggleDebug() } }
         layout.addView(debugButton,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.END)); setContentView(layout)
         view.requestFocus()
+        enterImmersiveMode()
+    }
+    private fun enterImmersiveMode() {
+        if (!::view.isInitialized || isFinishing) return
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+    override fun onResume() { super.onResume(); enterImmersiveMode() }
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) enterImmersiveMode()
+    }
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        enterImmersiveMode()
     }
     private fun toggleDebug() { debug = !debug; diagnostics?.visible = debug; if (debug) player?.let { p -> diagnostics?.let { stats.text = it.text(p, name, reader?.status ?: "Idle") } }; stats.visibility = if(debug) android.view.View.VISIBLE else android.view.View.GONE }
     override fun onStart() {

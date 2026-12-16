@@ -22,3 +22,13 @@ fun mergeHistory(vararg records: Collection<HistoryRecord>, limit: Int = 2000): 
     }
     return byKey.values.sortedWith(order.reversed().thenBy { it.key }).take(limit)
 }
+
+/** Display only known playback progress; a completed entry stores position zero for replay. */
+fun progressPercent(record: HistoryRecord?): Int? {
+    if (record == null) return 0
+    if (record.completed) return 100
+    if (record.duration <= 0L) return null
+    if (record.position >= record.duration) return 100
+    // Avoid multiplying Long offsets; clamp rounding near the end of very long media.
+    return (record.position.coerceAtLeast(0L).toDouble() / record.duration * 100).toInt().coerceIn(0,99)
+}

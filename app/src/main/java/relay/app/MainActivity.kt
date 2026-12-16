@@ -4,6 +4,8 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -24,6 +26,8 @@ import relay.core.Catalog
 import relay.core.MediaEntry
 import relay.core.RemoteFile
 import relay.core.historyKey
+import relay.core.HistoryRecord
+import relay.core.progressPercent
 import java.util.concurrent.Executors
 import java.util.Locale
 
@@ -54,6 +58,33 @@ class MainActivity : Activity() {
     private var entries = listOf<MediaEntry>()
     private var listView: ListView? = null
     private var savedPosition = 0
+    private var active = false
+    private var historyPrefs: SharedPreferences? = null
+    private var progressByKey = emptyMap<String,HistoryRecord>()
+    private val historyListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == null || key == "own" || key == "merged") refreshFileProgress()
+    }
+    private fun stopWatchingHistory() {
+        historyPrefs?.unregisterOnSharedPreferenceChangeListener(historyListener)
+        historyPrefs = null
+    }
+    private fun watchHistory() {
+        if (!active || screen != "files") return
+        val next = HistorySync.currentHistoryPreferences(this)
+        if (historyPrefs !== next) {
+            stopWatchingHistory()
+            historyPrefs = next
+            next?.registerOnSharedPreferenceChangeListener(historyListener)
+        }
+    }
+    private fun refreshFileProgress() {
+        if (!active || screen != "files" || isFinishing || isDestroyed) return
+        val next = HistorySync.entries(this).associateBy { it.key }
+        if (next != progressByKey) {
+            progressByKey = next
+            (listView?.adapter as? BaseAdapter)?.notifyDataSetChanged()
+        }
+    }
     private var readySeen = false
     private var qrRequested = false
     private var switchToPhone = false
@@ -95,7 +126,7 @@ class MainActivity : Activity() {
         status = text("",13f,muted); root.addView(status,LinearLayout.LayoutParams(-1,dp(48)))
         setContentView(root)
     }
-    private fun clear(header: String, message: String = "") { title.text = header; status.text = message; menu.removeAllViews(); body.removeAllViews(); listView = null }
+    private fun clear(header: String, message: String = "") { if(screen != "files") { stopWatchingHistory(); progressByKey = emptyMap() }; title.text = header; status.text = message; menu.removeAllViews(); body.removeAllViews(); listView = null }
     private fun action(label: String, run: () -> Unit) { menu.addView(button(label,run)) }
     private fun start(id: Int, hash: String) {
         try { prefs.edit().putInt("apiId",id).putString("apiHash",hash).apply(); Telegram.start(this,id,hash); renderAuth() }
@@ -212,20 +243,53 @@ class MainActivity : Activity() {
             else -> body.addView(text("${state?.javaClass?.simpleName ?: "Starting TDLib"}\n${Telegram.authError ?: ""}",16f,muted))
         }
     }
-    private data class Row(val top: String,val bottom: String = "",val run: () -> Unit)
+    private data class Row(val top: String,val bottom: String = "",val progress: (() -> HistoryRecord?)? = null,val run: () -> Unit)
+    private fun rowAdapter(items: List<Row>) = object : BaseAdapter() {
+        override fun getCount() = items.size
+        override fun getItem(position: Int) = items[position]
+        override fun getItemId(position: Int) = position.toLong()
+        override fun getView(position: Int, recycled: View?, parent: ViewGroup): View {
+            val row = recycled as? LinearLayout ?: LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(58); setPadding(dp(12),dp(7),dp(12),dp(7))
+                addView(text("",17f)); addView(text("",13f,muted))
+                val bar = ProgressBar(this@MainActivity,null,android.R.attr.progressBarStyleHorizontal).apply {
+                    isIndeterminate = false; max = 100; isFocusable = false; isClickable = false
+                    progressTintList = ColorStateList.valueOf(green)
+                    progressBackgroundTintList = ColorStateList.valueOf(Color.rgb(53,64,73))
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }
+                addView(bar,LinearLayout.LayoutParams(-1,dp(6)).apply { topMargin = dp(4) })
+            }
+            val item = items[position]
+            val record = item.progress?.invoke()
+            val percent = progressPercent(record)
+            val label = when {
+                item.progress == null -> ""
+                record == null -> "No tracked progress"
+                record.completed -> "Completed · 100%"
+                percent == null -> "Position ${formatPosition(record.position)} · duration unknown"
+                else -> "$percent% · ${formatPosition(record.position)} / ${formatPosition(record.duration)}"
+            }
+            (row.getChildAt(0) as TextView).text = item.top
+            (row.getChildAt(1) as TextView).apply {
+                text = listOf(item.bottom,label).filter { it.isNotEmpty() }.joinToString(" · ")
+                visibility = if(text.isEmpty()) View.GONE else View.VISIBLE
+            }
+            (row.getChildAt(2) as ProgressBar).apply {
+                // Always reset recycled rows, including chat rows and unknown durations.
+                progress = percent ?: 0
+                visibility = if(item.progress != null && percent != null) View.VISIBLE else View.GONE
+            }
+            return row
+        }
+    }
+    private fun formatPosition(ms: Long): String {
+        val seconds = ms.coerceAtLeast(0L) / 1000
+        return String.format(Locale.ROOT,"%d:%02d:%02d",seconds/3600,seconds/60%60,seconds%60)
+    }
     private fun rows(target: LinearLayout, items: List<Row>, primary: Boolean = true) {
         val lv = ListView(this).apply { dividerHeight = dp(1); isFocusable = true; setItemsCanFocus(false); setSelector(android.graphics.drawable.ColorDrawable(Color.rgb(38,65,75))) }
-        lv.adapter = object : BaseAdapter() {
-            override fun getCount() = items.size
-            override fun getItem(position: Int) = items[position]
-            override fun getItemId(position: Int) = position.toLong()
-            override fun getView(position: Int, recycled: View?, parent: ViewGroup): View {
-                val row = recycled as? LinearLayout ?: LinearLayout(this@MainActivity).apply {
-                    orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(58); setPadding(dp(12),dp(7),dp(12),dp(7)); addView(text("",17f)); addView(text("",13f,muted))
-                }
-                val item = items[position]; (row.getChildAt(0) as TextView).text = item.top; (row.getChildAt(1) as TextView).apply { text = item.bottom; visibility = if(item.bottom.isEmpty()) View.GONE else View.VISIBLE }; return row
-            }
-        }
+        lv.adapter = rowAdapter(items)
         lv.setOnItemClickListener { _,_,index,_ -> if(primary) savedPosition = lv.firstVisiblePosition; items[index].run() }
         target.addView(lv,LinearLayout.LayoutParams(-1,0,1f)); if(primary) { listView = lv; lv.setSelection(savedPosition.coerceAtMost((items.size-1).coerceAtLeast(0))) }
     }
@@ -301,13 +365,19 @@ class MainActivity : Activity() {
         screen = "files"; val visible = entries.filter { it.name.contains(query,true) }; clear("# ${chat?.title}${topic?.let { " / ${it.name}" } ?: ""}", "${visible.size} entries · ${if(exhausted) "History exhausted" else "Partial index"}")
         action("Back") { onBackPressed() }; action("Search") { prompt("Filter loaded names") { query = it; savedPosition = 0; showFiles() } }; action("Clear filter") { query = ""; showFiles() }
         if(!exhausted) action("Scan older") { scan() }
-        splitBody(visible.map { e -> Row(e.name, e.issue ?: "${String.format(Locale.ROOT,"%.2f",e.size / 1e9)} GB · ${e.files.size} file(s)${if(e.multipart) " · RAW (unverified)" else ""}") { choose(e) } })
+        watchHistory(); progressByKey = HistorySync.entries(this).associateBy { it.key }
+        splitBody(visible.map { e ->
+            val key = mediaHistoryKey(e)
+            Row(e.name, e.issue ?: "${String.format(Locale.ROOT,"%.2f",e.size / 1e9)} GB · ${e.files.size} file(s)${if(e.multipart) " · RAW (unverified)" else ""}",
+                progress = if (e.issue == null && key != null) ({ progressByKey[key] }) else null) { choose(e) }
+        })
     }
+    private fun mediaHistoryKey(e: MediaEntry) = historyKey(chat?.id ?: 0L,e.files.map { it.messageId },e.files.map { it.size })
     private fun choose(e: MediaEntry) {
         if(e.issue != null) { status.text = e.issue; return }
         fun play() {
             val intent = Intent(this,PlayerActivity::class.java).apply {
-                putExtra("historyKey",historyKey(chat?.id ?: 0L,e.files.map { it.messageId },e.files.map { it.size })); putExtra("name",e.name); putExtra("ids",e.files.map { it.id }.toIntArray()); putExtra("sizes",e.files.map { it.size }.toLongArray()); putExtra("scope",e.files.first().scope)
+                putExtra("historyKey",mediaHistoryKey(e)); putExtra("name",e.name); putExtra("ids",e.files.map { it.id }.toIntArray()); putExtra("sizes",e.files.map { it.size }.toLongArray()); putExtra("scope",e.files.first().scope)
             }
             val current = token
             if(HistorySync.enabled(this)) status.text = "Checking shared progress…"
@@ -321,12 +391,9 @@ class MainActivity : Activity() {
         if (Telegram.accountId == 0L) { status.text = "Waiting for account information"; return }
         val records = HistorySync.entries(this)
         val enabled = HistorySync.enabled(this)
-        val labels = records.take(100).map { r ->
-            val mins = r.position / 60000; val seconds = r.position / 1000 % 60
-            "${r.name}\n${if (r.completed) "Completed" else String.format(Locale.ROOT,"%d:%02d",mins,seconds)}"
-        }
+        val historyRows = records.take(100).map { r -> Row(r.name, progress = { r }) {} }
         AlertDialog.Builder(this).setTitle("History / ${if(enabled) HistorySync.status else "Local only"}")
-            .setItems(labels.toTypedArray()) { _,_ -> }
+            .setAdapter(rowAdapter(historyRows)) { _,_ -> }
             .setNeutralButton(if(enabled) "Disable sync" else "Enable sync") { _,_ ->
                 if(enabled) HistorySync.enable(this,false)
                 else AlertDialog.Builder(this).setTitle("Sync via Saved Messages?")
@@ -335,7 +402,11 @@ class MainActivity : Activity() {
             }.setPositiveButton(if(enabled) "Sync now" else "Close") { _,_ -> if(enabled) { HistorySync.request(this); status.text = "History sync requested" } }
             .show()
     }
-    override fun onResume() { super.onResume(); HistorySync.request(this) }
+    override fun onResume() {
+        super.onResume(); active = true
+        watchHistory(); refreshFileProgress(); HistorySync.request(this)
+    }
+    override fun onPause() { active = false; stopWatchingHistory(); super.onPause() }
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig); if(busy) return; when(screen) { "files" -> showFiles(); "topics" -> showTopics(); "chats" -> showChats(); "auth" -> if (Telegram.auth is TdApi.AuthorizationStateWaitOtherDeviceConfirmation) renderAuth() }
     }
@@ -349,5 +420,5 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode,resultCode,data)
         if (requestCode == 718) updater.permissionResult()
     }
-    override fun onDestroy() { Telegram.remove(authListener); worker.shutdownNow(); updater.close(); super.onDestroy() }
+    override fun onDestroy() { stopWatchingHistory(); Telegram.remove(authListener); worker.shutdownNow(); updater.close(); super.onDestroy() }
 }

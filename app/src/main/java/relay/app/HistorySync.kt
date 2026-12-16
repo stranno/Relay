@@ -21,6 +21,9 @@ object HistorySync {
     private val again = AtomicBoolean(false)
     @Volatile var status = "Not synchronized"; private set
     private fun prefs(c: Context, account: Long) = c.getSharedPreferences("relay-history-$account", Context.MODE_PRIVATE)
+    // UI observes only the active account's local snapshots, not the network.
+    internal fun currentHistoryPreferences(c: Context): android.content.SharedPreferences? =
+        Telegram.accountId.takeIf { it != 0L }?.let { prefs(c,it) }
     @Synchronized private fun device(c: Context): String {
         val p = c.getSharedPreferences("relay-history-device", Context.MODE_PRIVATE)
         return p.getString("id",null) ?: UUID.randomUUID().toString().also { check(p.edit().putString("id",it).commit()) }

@@ -1,11 +1,18 @@
 # Changelog
 
+## 0.1.7 — Immersive playback and history indicators
+
+- Explicitly hide both Android system bars during playback, with transient swipe reveal and restoration on resume, window focus and configuration changes. Keep Media3 aspect ratio behavior unchanged.
+- Show a thin progress bar, percentage and saved position in media rows and the History dialog; distinguish completed, untracked and unknown-duration entries.
+- Refresh visible catalog progress from the active account’s local/merged history on resume and preference changes, without reloading Telegram or rebuilding the catalog.
+- Keep the history format, synchronization protocol, streaming engine, Media3, signing and updater unchanged. 16 standalone core checks passed; Android UI and compilation pending.
+
 ## 0.1.6 — Cross-device playback history (experimental)
 
 - Add portable media identities based on chat/message IDs and ordered volume sizes. Preserve legacy local resume fallback.
 - Checkpoint local progress during playback and on exit/completion; add a recent History dialog.
 - Add opt-in Saved Messages synchronization using versioned JSON documents per installation and per-entry last-write-wins merge. Keep pending local changes, retry on foreground and connection recovery, and bound the pre-play sync wait.
-- Do not change streaming buffers, Media3, QR login, APK signing or updater. 15 standalone core checks passed; Android build and real cross-device synchronization remain unverified.
+- Do not change streaming buffers, Media3, QR login, APK signing or updater. 15 standalone core checks passed. The TDLib InputDocument compatibility fix was applied; the user confirmed compilation, synchronization and Saved Messages JSON creation on a phone. Cross-device resume still needs a systematic test.
 
 ## 0.1.5 — Persistent signing enforcement
 
