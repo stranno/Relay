@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.16 — Manual chat organization
+
+- Remove automatic media classification, background message searches and heuristic-result caching; migrate obsolete per-account filter settings while retaining existing pins.
+- Add local hide/restore management alongside pin/unpin, with long-press and remote-friendly bulk dialogs. Store both sets by signed 64-bit TDLib chat ID per account; display names are labels only. Hiding unpins; restoring does not pin.
+- Keep explicit pinned-chat retrieval outside the loaded page; no scanning of ordinary chat contents. Document stable APK distribution using Downloader. Playback, cache policy, history and updater behavior are unchanged.
+
 ## 0.1.15 — Catalog favorites, gesture feedback and streaming latency
 
 - Show a vertical gesture level indicator on the opposite side of the screen from the touching finger; retain existing sensitivity and system-brightness fallback.

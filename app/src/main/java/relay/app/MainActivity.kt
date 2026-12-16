@@ -48,49 +48,38 @@ class MainActivity : Activity() {
     private var chat: TdApi.Chat? = null
     private var topic: Telegram.Topic? = null
     private var chats = listOf<TdApi.Chat>()
-    private val catalogWorker = Executors.newSingleThreadExecutor()
-    private var catalogJob: java.util.concurrent.Future<*>? = null
-    @Volatile private var catalogEpoch = 0
+    // Only explicitly pinned chats outside the loaded page need extra GetChat calls.
+    private val pinWorker = Executors.newSingleThreadExecutor()
+    private var pinJob: java.util.concurrent.Future<*>? = null
+    @Volatile private var pinEpoch = 0
     private var catalogAccount = 0L
-    private val mediaHints = mutableMapOf<Long,Boolean>()
     private val attemptedPinned = mutableSetOf<Long>()
-    private fun restoreHints() {
-        if(Telegram.accountId == 0L) return
-        val prefs = catalogPrefs(); val now = System.currentTimeMillis()
-        for(c in chats) {
-            val raw = prefs.getString("hint:${c.id}",null) ?: continue
-            val fields = raw.split(':')
-            if(fields.size != 3) continue
-            val timestamp = fields[1].toLongOrNull() ?: continue
-            if(fields[0].toLongOrNull() == (c.lastMessage?.id ?: 0L) && now - timestamp in 0L..43_200_000L) {
-                when(fields[2]) { "1" -> mediaHints[c.id] = true; "0" -> mediaHints[c.id] = false }
-            }
-        }
-    }
-    private fun forgetHints() {
-        mediaHints.clear(); attemptedPinned.clear()
-        if(Telegram.accountId != 0L) {
-            val prefs = catalogPrefs(); val edit = prefs.edit()
-            prefs.all.keys.filter { it.startsWith("hint:") }.forEach { edit.remove(it) }; edit.apply()
-        }
-    }
     private var displayedChats = emptyList<TdApi.Chat>()
-    private val catalogHandler = android.os.Handler(android.os.Looper.getMainLooper())
-    private val resumeCatalog = Runnable { startCatalogScan() }
-    private fun catalogPrefs() = getSharedPreferences("catalog-${Telegram.accountId}",Context.MODE_PRIVATE)
-    private fun pins(): Set<Long> = if (Telegram.accountId == 0L) emptySet() else catalogPrefs().getStringSet("pins",emptySet()).orEmpty().mapNotNull { it.toLongOrNull() }.toSet()
-    private fun showAllChats() = Telegram.accountId != 0L && catalogPrefs().getBoolean("showAll",false)
-    private fun filteredChats(): List<TdApi.Chat> {
-        val pinned = pins(); val all = showAllChats()
-        return ChatCatalogPolicy.ordered(chats.filter { c ->
-            (screen != "chats" && c.id == chat?.id) || c.id == Telegram.accountId || ChatCatalogPolicy.visible(c.id in pinned,mediaHints[c.id],all)
-        }, { it.id },pinned)
+    private fun catalogPrefs(account: Long) = getSharedPreferences("catalog-$account",Context.MODE_PRIVATE)
+    private fun chatPreferences(account: Long = Telegram.accountId): ChatCatalogPolicy.Selection {
+        if(account == 0L) return ChatCatalogPolicy.Selection()
+        val prefs = catalogPrefs(account)
+        fun ids(key: String) = prefs.getStringSet(key,emptySet()).orEmpty().mapNotNull { it.toLongOrNull() }.toSet()
+        return ChatCatalogPolicy.Selection(ids("pins"),ids("hidden"))
     }
-    private fun chatRow(c: TdApi.Chat, current: Boolean = false): Row = Row(
-        c.title, if(c.id in pins()) "Pinned" else "", current = current) { openChat(c) }
-    private fun stopCatalogScan() {
-        catalogEpoch++; catalogJob?.cancel(true); catalogJob = null
-        catalogHandler.removeCallbacks(resumeCatalog)
+    private fun migrateCatalog(account: Long) {
+        if(account == 0L) return
+        val prefs = catalogPrefs(account)
+        if(prefs.getBoolean("manualCatalogV1",false)) return
+        val edit = prefs.edit().remove("showAll")
+        prefs.all.keys.filter { it.startsWith("hint:") }.forEach { edit.remove(it) }
+        edit.putBoolean("manualCatalogV1",true).apply()
+    }
+    private fun visibleChats(): List<TdApi.Chat> {
+        val selection = chatPreferences()
+        return ChatCatalogPolicy.ordered(chats.filter { c ->
+            (screen != "chats" && c.id == chat?.id) || selection.visible(c.id)
+        }, { it.id },selection.pins)
+    }
+    private fun chatRow(c: TdApi.Chat, current: Boolean = false, pinned: Set<Long> = chatPreferences().pins): Row = Row(
+        c.title, if(c.id in pinned) "Pinned" else "", current = current) { openChat(c) }
+    private fun stopPinLookup() {
+        pinEpoch++; pinJob?.cancel(true); pinJob = null
     }
     private fun refreshChatRows() {
         if (screen != "chats" || exiting || isDestroyed || isFinishing) return
@@ -98,102 +87,110 @@ class MainActivity : Activity() {
         val selected = displayedChats.getOrNull(lv.selectedItemPosition)?.id
         val first = displayedChats.getOrNull(lv.firstVisiblePosition)?.id
         val top = lv.getChildAt(0)?.top ?: 0
-        val next = filteredChats()
+        val next = visibleChats()
         displayedChats = next
-        lv.adapter = rowAdapter(next.map { chatRow(it) })
+        val pinned = chatPreferences().pins
+        lv.adapter = rowAdapter(next.map { chatRow(it,pinned = pinned) })
         bindChatClicks(lv)
         if (lv.isInTouchMode) {
             val idx = next.indexOfFirst { it.id == first }.coerceAtLeast(0)
             if(next.isNotEmpty()) lv.setSelectionFromTop(idx,top)
         } else if(next.isNotEmpty()) lv.setSelection(next.indexOfFirst { it.id == selected }.coerceAtLeast(0))
-        status.text = "${next.size}/${chats.size} chats · ${if(showAllChats()) "All" else "Media filter"}"
+        status.text = catalogStatus(next.size)
     }
+    private fun catalogStatus(visible: Int) = "$visible/${chats.size} chats · ${chatPreferences().hidden.size} hidden"
     private fun bindChatClicks(lv: ListView) {
-        // Unlike other rows, chat rows can be replaced asynchronously by the filter.
         lv.setOnItemClickListener { _,_,index,_ -> displayedChats.getOrNull(index)?.let { openChat(it) } }
-        lv.setOnItemLongClickListener { _,_,index,_ -> displayedChats.getOrNull(index)?.let { togglePin(it) }; true }
+        lv.setOnItemLongClickListener { _,_,index,_ -> displayedChats.getOrNull(index)?.let { chatActions(it) }; true }
     }
-    private fun startCatalogScan() {
+    private fun startPinLookup() {
         if (!active || exiting || screen != "chats" || busy || PlayerActivity.hasActivePlayback() || !Telegram.isReady()) return
         val account = Telegram.accountId
-        if(account == 0L) { catalogHandler.removeCallbacks(resumeCatalog); catalogHandler.postDelayed(resumeCatalog,500); return }
-        if(catalogAccount != account) { stopCatalogScan(); mediaHints.clear(); attemptedPinned.clear(); catalogAccount = account; restoreHints(); refreshChatRows() }
-        if(catalogJob?.isDone == false) return
-        val pinned = pins()
-        val missing = pinned.filter { id -> id !in attemptedPinned && chats.none { it.id == id } }
-        val candidates = if(showAllChats()) emptyList() else chats.filter { it.id != account && it.id !in pinned && it.id !in mediaHints && it.type !is TdApi.ChatTypeSecret }.map { it.id to (it.lastMessage?.id ?: 0L) }
-        if(candidates.isEmpty() && missing.isEmpty()) return
-        val epoch = ++catalogEpoch
-        catalogJob = catalogWorker.submit {
-            fun cancelled() = Thread.currentThread().isInterrupted || catalogEpoch != epoch || Telegram.accountId != account || !Telegram.isReady()
-            // Pinned chats remain accessible even outside the first page of Telegram's main list.
+        if(account == 0L) return
+        if(catalogAccount != account) {
+            stopPinLookup(); attemptedPinned.clear(); catalogAccount = account
+            migrateCatalog(account); refreshChatRows()
+        }
+        if(pinJob?.isDone == false) return
+        val selection = chatPreferences(account)
+        val missing = selection.pins.filter { id -> selection.visible(id) && id !in attemptedPinned && chats.none { it.id == id } }
+        if(missing.isEmpty()) return
+        val epoch = ++pinEpoch
+        pinJob = pinWorker.submit {
+            fun cancelled() = Thread.currentThread().isInterrupted || pinEpoch != epoch || Telegram.accountId != account || !Telegram.isReady()
             for(id in missing) {
                 if(cancelled()) break
                 val result = runCatching { Telegram.call(TdApi.GetChat(id), ::cancelled) as TdApi.Chat }.getOrNull()
                 if(cancelled()) break
                 runOnUiThread {
-                    if(catalogEpoch == epoch && Telegram.accountId == account && active && screen == "chats" && !exiting) {
+                    if(pinEpoch == epoch && Telegram.accountId == account && active && screen == "chats" && !exiting) {
                         attemptedPinned.add(id)
-                        if(result != null && chats.none { it.id == id }) { chats = chats + result; refreshChatRows() }
-                    }
-                }
-            }
-            val batch = mutableMapOf<Long,Pair<Long,Boolean>>()
-            fun publish() {
-                if(batch.isEmpty()) return
-                val copy = batch.toMap(); batch.clear()
-                runOnUiThread {
-                    if (catalogEpoch == epoch && Telegram.accountId == account && active && !busy && screen == "chats" && !exiting) {
-                        val edit = catalogPrefs().edit(); val now = System.currentTimeMillis()
-                        copy.forEach { (id, value) ->
-                            mediaHints[id] = value.second
-                            edit.putString("hint:$id", "${value.first}:$now:${if(value.second) 1 else 0}")
+                        if(result != null && id in chatPreferences(account).pins && chats.none { it.id == id }) {
+                            chats = chats + result; refreshChatRows()
                         }
-                        edit.apply(); refreshChatRows()
                     }
                 }
             }
-            for ((id,lastMessageId) in candidates) {
-                if(cancelled()) break
-                val result = runCatching { Telegram.probableMedia(id, ::cancelled) }
-                if(cancelled()) break
-                result.getOrNull()?.let { batch[id] = lastMessageId to it }
-                if(batch.size >= 5) publish()
-                // Unsupported/unavailable chats remain visible; stop on network timeout.
-                if(result.exceptionOrNull() is TdRequestTimeout) break
-            }
-            if(!cancelled()) publish()
         }
+    }
+    private fun saveChatPreferences(account: Long, selection: ChatCatalogPolicy.Selection) {
+        if(account == 0L || Telegram.accountId != account || exiting) return
+        val prefs = catalogPrefs(account)
+        val edit = prefs.edit()
+            .putStringSet("pins",selection.pins.map { it.toString() }.toSet())
+            .putStringSet("hidden",selection.hidden.map { it.toString() }.toSet())
+        // Titles are optional display labels only; identity and decisions use Long IDs.
+        val saved = selection.pins + selection.hidden
+        prefs.all.keys.filter { it.startsWith("label:") && it.substringAfter(':').toLongOrNull() !in saved }.forEach { edit.remove(it) }
+        chats.filter { it.id in saved }.forEach { edit.putString("label:${it.id}",it.title) }
+        edit.apply()
+        stopPinLookup(); attemptedPinned.clear(); refreshChatRows(); startPinLookup()
     }
     private fun generalSettings() {
         if(Telegram.accountId == 0L) { status.text = "Waiting for account information"; return }
         AlertDialog.Builder(this).setTitle("General settings")
-            .setMultiChoiceItems(arrayOf("Show all chats (including non-media chats)"), booleanArrayOf(showAllChats())) { _,_,enabled ->
-                catalogPrefs().edit().putBoolean("showAll",enabled).apply(); stopCatalogScan(); refreshChatRows(); startCatalogScan()
-            }.setNeutralButton("Manage pinned chats") { _,_ -> pinMenu() }.setPositiveButton("Close",null).show()
+            .setItems(arrayOf("Manage pinned chats", "Manage hidden chats")) { _,index ->
+                if(index == 0) manageChats(true) else manageChats(false)
+            }.setPositiveButton("Close",null).show()
     }
-    private fun pinMenu() {
+    private fun manageChatsMenu() {
         if(Telegram.accountId == 0L) { status.text = "Waiting for account information"; return }
+        AlertDialog.Builder(this).setTitle("Manage chats")
+            .setItems(arrayOf("Pin / unpin chats", "Hide / restore chats")) { _,index -> manageChats(index == 0) }
+            .setPositiveButton("Close",null).show()
+    }
+    private fun manageChats(pin: Boolean) {
         val account = Telegram.accountId
-        val items = chats.toList(); val selected = pins().toMutableSet()
-        AlertDialog.Builder(this).setTitle("Pin chats to top")
-            .setMultiChoiceItems(items.map { it.title }.toTypedArray(), BooleanArray(items.size) { items[it].id in selected }) { _, index, checked ->
-                if(checked) selected.add(items[index].id) else selected.remove(items[index].id)
+        if(account == 0L) { status.text = "Waiting for account information"; return }
+        val before = chatPreferences(account)
+        val selected = (if(pin) before.pins else before.hidden).toMutableSet()
+        val byId = chats.associateBy { it.id }
+        val ids = (selected.sorted() + (if(pin) chats.filter { before.visible(it.id) } else chats).map { it.id }).distinct()
+        val prefs = catalogPrefs(account)
+        val names = ids.map { id -> byId[id]?.title ?: prefs.getString("label:$id",null) ?: "Chat $id" }
+        val duplicates = names.groupingBy { it }.eachCount()
+        val labels = ids.mapIndexed { i,id -> if((duplicates[names[i]] ?: 0) > 1) "${names[i]} ($id)" else names[i] }
+        AlertDialog.Builder(this).setTitle(if(pin) "Pin chats to top" else "Hide chats (uncheck to restore)")
+            .setMultiChoiceItems(labels.toTypedArray(), BooleanArray(ids.size) { ids[it] in selected }) { _, index, checked ->
+                if(checked) selected.add(ids[index]) else selected.remove(ids[index])
             }.setNegativeButton("Cancel",null).setPositiveButton("Save") { _,_ ->
                 if(Telegram.accountId == account) {
-                    catalogPrefs().edit().putStringSet("pins",selected.map { it.toString() }.toSet()).apply()
-                    stopCatalogScan(); refreshChatRows(); startCatalogScan()
+                    val latest = chatPreferences(account)
+                    val updated = if(pin) latest.withPins(selected) else latest.withHidden(selected)
+                    saveChatPreferences(account,updated)
                 }
             }.show()
     }
-    private fun togglePin(c: TdApi.Chat) {
-        if(Telegram.accountId == 0L) return
-        val account = Telegram.accountId; val p = pins().toMutableSet(); val pinned = c.id in p
-        AlertDialog.Builder(this).setTitle(c.title).setItems(arrayOf(if(pinned) "Unpin chat" else "Pin chat")) { _,_ ->
+    private fun chatActions(c: TdApi.Chat) {
+        val account = Telegram.accountId
+        if(account == 0L) return
+        val pinned = c.id in chatPreferences(account).pins
+        AlertDialog.Builder(this).setTitle(c.title).setItems(arrayOf(if(pinned) "Unpin chat" else "Pin chat", "Hide chat")) { _,index ->
             if(Telegram.accountId == account) {
-                if(pinned) p.remove(c.id) else p.add(c.id)
-                catalogPrefs().edit().putStringSet("pins",p.map { it.toString() }.toSet()).apply()
-                stopCatalogScan(); refreshChatRows(); startCatalogScan()
+                val current = chatPreferences(account)
+                val next = if(index == 0) current.withPins(if(pinned) current.pins - c.id else current.pins + c.id)
+                    else current.withHidden(current.hidden + c.id)
+                saveChatPreferences(account,next)
             }
         }.show()
     }
@@ -359,9 +356,10 @@ class MainActivity : Activity() {
         if (state is TdApi.AuthorizationStateReady) {
             switchToPhone = false
             if (!readySeen) { readySeen = true; showChats(true); if (!updateChecked) { updateChecked = true; updater.autoCheck() } }
+            else if (screen == "chats") startPinLookup()
             return
         }
-        if (readySeen) { stopCatalogScan(); mediaHints.clear(); attemptedPinned.clear(); catalogAccount = 0L; chats = emptyList(); topics = emptyList(); files.clear(); entries = emptyList(); chat = null; topic = null; token++; getSharedPreferences("history",Context.MODE_PRIVATE).edit().clear().apply() }
+        if (readySeen) { stopPinLookup(); attemptedPinned.clear(); catalogAccount = 0L; chats = emptyList(); topics = emptyList(); files.clear(); entries = emptyList(); chat = null; topic = null; token++; getSharedPreferences("history",Context.MODE_PRIVATE).edit().clear().apply() }
         readySeen = false; screen = "auth"; clear("RELAY / login",Telegram.authError ?: "Connect directly to Telegram")
         fun authButton(label: String, secret: Boolean = false, number: Boolean = false, fn: (String) -> TdApi.Function<*>) {
             body.addView(button(label) { prompt(label,secret,number) { Telegram.authorize(fn(it)) } })
@@ -484,13 +482,14 @@ class MainActivity : Activity() {
         val side = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(text(if(topicSidebar) "# TOPICS" else "# CHATS",14f,green)) }
         val main = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(text(if(screen == "topics") "# TOPICS" else "# FILES",14f,green)) }
         layout.addView(side,LinearLayout.LayoutParams(0,-1,1f)); layout.addView(main,LinearLayout.LayoutParams(0,-1,2f))
-        val visibleChats = filteredChats()
+        val visibleChats = visibleChats()
+        val pinned = chatPreferences().pins
         val sideRows = if(topicSidebar) topics.map { t ->
             Row(t.name,current = t.id == topic?.id) {
                 // Selecting the active topic must not discard the loaded file index.
                 if(t.id == topic?.id) listView?.let { focusContent(it) } else openFiles(t)
             }
-        } else visibleChats.map { c -> chatRow(c,c.id == chat?.id) }
+        } else visibleChats.map { c -> chatRow(c,c.id == chat?.id,pinned) }
         val activeIndex = if(topicSidebar) topics.indexOfFirst { it.id == topic?.id }
             else visibleChats.indexOfFirst { it.id == chat?.id }
         val sidebar = rows(side,sideRows,false,sideFocus ?: activeIndex.coerceAtLeast(0))
@@ -549,21 +548,22 @@ class MainActivity : Activity() {
                 } }
             }.show()
     }
-    private fun showChats(refresh: Boolean = false, recheck: Boolean = false) {
-        if(refresh) { stopCatalogScan(); mediaHints.clear(); attemptedPinned.clear(); if(recheck) forgetHints() }
-        screen = "chats"; displayedChats = filteredChats(); clear("RELAY / chats", "${displayedChats.size}/${chats.size} chats · ${if(showAllChats()) "All" else "Media filter"}")
-        action("Refresh") { showChats(true,true) }; action("More chats") { chatLimit += 100; showChats(true) }
-        action("History") { historyMenu() }; action("General settings") { generalSettings() }; action("Pin chats") { pinMenu() }; action("Playback settings") { playbackOverlays() }; action("Clean media cache") { cleanMediaCache() }; action("Updates") { updater.menu() }
+    private fun showChats(refresh: Boolean = false) {
+        if(refresh) { stopPinLookup(); attemptedPinned.clear() }
+        screen = "chats"; displayedChats = visibleChats(); clear("RELAY / chats", catalogStatus(displayedChats.size))
+        action("Refresh") { showChats(true) }; action("More chats") { chatLimit += 100; showChats(true) }
+        action("History") { historyMenu() }; action("General settings") { generalSettings() }; action("Manage chats") { manageChatsMenu() }; action("Playback settings") { playbackOverlays() }; action("Clean media cache") { cleanMediaCache() }; action("Updates") { updater.menu() }
         action("Reconnect") { Telegram.reconnect(); if (!busy) showChats(true) else status.text = "[TDLib] Reconnecting…" }
         action("Logout") { AlertDialog.Builder(this).setMessage("Log out of this Telegram session?").setNegativeButton("Cancel",null).setPositiveButton("Logout") { _,_ -> Telegram.authorize(TdApi.LogOut()) }.show() }
         val activeIndex = displayedChats.indexOfFirst { it.id == chat?.id }.takeIf { it >= 0 }
-        val primary = rows(body,displayedChats.map { chatRow(it) },selection = activeIndex)
+        val pinned = chatPreferences().pins
+        val primary = rows(body,displayedChats.map { chatRow(it,pinned = pinned) },selection = activeIndex)
         bindChatClicks(primary)
         if(focusContentOnNextRender) focusContent(primary)
-        if(refresh) task({ Telegram.chats(chatLimit) }) { chats = it; restoreHints(); showChats() } else startCatalogScan()
+        if(refresh) task({ Telegram.chats(chatLimit) }) { chats = it; showChats() } else startPinLookup()
     }
     private fun openChat(c: TdApi.Chat) {
-        if (busy) return; stopCatalogScan(); token++; chat = c; topic = null; savedPosition = 0; topics = emptyList(); focusContentOnNextRender = true
+        if (busy) return; stopPinLookup(); token++; chat = c; topic = null; savedPosition = 0; topics = emptyList(); focusContentOnNextRender = true
         if(c.type is TdApi.ChatTypeSupergroup) {
             // isForum lives on Supergroup, not ChatTypeSupergroup.
             screen = "topics"; clear("# ${c.title}"); action("Back") { onBackPressed() }
@@ -648,9 +648,9 @@ class MainActivity : Activity() {
     }
     override fun onResume() {
         super.onResume(); if (exiting) return; active = true; Telegram.activityResumed()
-        watchHistory(); refreshFileProgress(); HistorySync.request(this); startCatalogScan()
+        watchHistory(); refreshFileProgress(); HistorySync.request(this); startPinLookup()
     }
-    override fun onPause() { stopCatalogScan(); Telegram.activityPaused(); active = false; stopWatchingHistory(); super.onPause() }
+    override fun onPause() { stopPinLookup(); Telegram.activityPaused(); active = false; stopWatchingHistory(); super.onPause() }
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig); if(exiting || busy) return; when(screen) { "files" -> showFiles(); "topics" -> showTopics(); "chats" -> showChats(); "auth" -> if (Telegram.auth is TdApi.AuthorizationStateWaitOtherDeviceConfirmation) renderAuth() }
     }
@@ -663,7 +663,7 @@ class MainActivity : Activity() {
     }
     private fun exitApp() {
         if (exiting) return
-        exiting = true; active = false; token++; stopWatchingHistory(); stopCatalogScan(); catalogWorker.shutdownNow()
+        exiting = true; active = false; token++; stopWatchingHistory(); stopPinLookup(); pinWorker.shutdownNow()
         Telegram.remove(authListener); worker.shutdownNow(); updater.close()
         PlayerActivity.closeExisting()
         clear("RELAY / closing", "Saving history and closing Telegram…")
@@ -695,5 +695,5 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode,resultCode,data)
         if (requestCode == 718) updater.permissionResult()
     }
-    override fun onDestroy() { stopCatalogScan(); catalogWorker.shutdownNow(); stopWatchingHistory(); Telegram.remove(authListener); worker.shutdownNow(); updater.close(); super.onDestroy() }
+    override fun onDestroy() { stopPinLookup(); pinWorker.shutdownNow(); stopWatchingHistory(); Telegram.remove(authListener); worker.shutdownNow(); updater.close(); super.onDestroy() }
 }
