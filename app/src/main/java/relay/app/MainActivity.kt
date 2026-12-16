@@ -372,19 +372,35 @@ class MainActivity : Activity() {
     private fun playbackOverlays() {
         val settings = getSharedPreferences("playback",Context.MODE_PRIVATE)
         val pip = PlayerActivity.supportsPip(this)
-        val keys = if (pip) arrayOf("showDebug", "showClock", "autoPip") else arrayOf("showDebug", "showClock")
-        val labels = if (pip) arrayOf("Diagnostics (DBG)", "Clock", "Picture-in-picture on Home") else arrayOf("Diagnostics (DBG)", "Clock")
-        val checked = BooleanArray(keys.size) { settings.getBoolean(keys[it], keys[it] == "autoPip") }
-        AlertDialog.Builder(this).setTitle("Playback overlays")
+        val options = mutableListOf("showDebug" to "Diagnostics (DBG)", "showClock" to "Clock")
+        if (pip) options.add("autoPip" to "Picture-in-picture on Home")
+        if (PlayerActivity.supportsGestures(this)) options.add("touchGestures" to "Touch brightness / volume gestures")
+        options.add("limitCache" to "Limit streaming disk cache")
+        val keys = options.map { it.first }.toTypedArray()
+        val labels = options.map { it.second }.toTypedArray()
+        val checked = BooleanArray(keys.size) { settings.getBoolean(keys[it], keys[it] in setOf("autoPip","touchGestures","limitCache")) }
+        AlertDialog.Builder(this).setTitle("Playback settings")
             .setMultiChoiceItems(labels, checked) { _, index, enabled ->
                 settings.edit().putBoolean(keys[index], enabled).apply()
             }
             .setPositiveButton("Close",null).show()
     }
+    private fun cleanMediaCache() {
+        if (busy || PlayerActivity.hasActivePlayback()) { status.text = "Close playback before cleaning the cache"; return }
+        AlertDialog.Builder(this).setTitle("Clean media cache")
+            .setMessage("Remove eligible local cached media outside Saved Messages? Telegram messages, login and playback history are not deleted. Media will be downloaded again when needed.")
+            .setNegativeButton("Cancel",null).setPositiveButton("Clean") { _,_ ->
+                if (busy || PlayerActivity.hasActivePlayback()) return@setPositiveButton
+                busy = true; status.text = "[TDLib] Cleaning media cache…"
+                MediaCache.clean { message -> runOnUiThread {
+                    if (!exiting && !isDestroyed && !isFinishing) { busy = false; status.text = message }
+                } }
+            }.show()
+    }
     private fun showChats(refresh: Boolean = false) {
         screen = "chats"; clear("RELAY / chats", "${chats.size} chats · Main list")
         action("Refresh") { showChats(true) }; action("More chats") { chatLimit += 100; showChats(true) }
-        action("History") { historyMenu() }; action("Playback overlays") { playbackOverlays() }; action("Updates") { updater.menu() }
+        action("History") { historyMenu() }; action("Playback settings") { playbackOverlays() }; action("Clean media cache") { cleanMediaCache() }; action("Updates") { updater.menu() }
         action("Reconnect") { Telegram.reconnect(); if (!busy) showChats(true) else status.text = "[TDLib] Reconnecting…" }
         action("Logout") { AlertDialog.Builder(this).setMessage("Log out of this Telegram session?").setNegativeButton("Cancel",null).setPositiveButton("Logout") { _,_ -> Telegram.authorize(TdApi.LogOut()) }.show() }
         val activeIndex = chats.indexOfFirst { it.id == chat?.id }.takeIf { it >= 0 }
@@ -447,6 +463,7 @@ class MainActivity : Activity() {
     }
     private fun mediaHistoryKey(e: MediaEntry) = historyKey(chat?.id ?: 0L,e.files.map { it.messageId },e.files.map { it.size })
     private fun choose(e: MediaEntry) {
+        if (busy) { status.text = "Wait for the current request"; return }
         if(e.issue != null) { status.text = e.issue; return }
         fun play() {
             val intent = Intent(this,PlayerActivity::class.java).apply {
@@ -455,7 +472,7 @@ class MainActivity : Activity() {
             val current = token
             if(HistorySync.enabled(this)) status.text = "Checking shared progress…"
             HistorySync.beforePlayback(this) {
-                if(!exiting && !isFinishing && !isDestroyed && token == current) { PlayerActivity.closeExisting(); startActivity(intent) }
+                if(!busy && !exiting && !isFinishing && !isDestroyed && token == current) { PlayerActivity.closeExisting(); startActivity(intent) }
             }
         }
         if(e.multipart) AlertDialog.Builder(this).setTitle(e.name).setMessage("${e.files.size} contiguous numbered parts found. A missing final volume cannot be detected from names alone. Play these parts?").setNegativeButton("Cancel",null).setPositiveButton("Play") { _,_ -> play() }.show() else play()

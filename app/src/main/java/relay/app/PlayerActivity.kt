@@ -23,6 +23,8 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
 import android.view.Gravity
+import android.view.MotionEvent
+import android.media.AudioManager
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.TextView
@@ -86,6 +88,7 @@ class PlayerActivity: Activity() {
     private lateinit var view: PlayerView
     private lateinit var stats: TextView
     private lateinit var clock: TextView
+    private var gestures: PlaybackGestures? = null
     private var showClock = false
     private var pipAvailable = false
     private var autoPip = false
@@ -127,6 +130,10 @@ class PlayerActivity: Activity() {
                 if (!it.isFinishing) it.finish()
             }
         }
+        fun hasActivePlayback(): Boolean = current.get()?.player != null
+        fun supportsGestures(context: Context): Boolean =
+            context.packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN) &&
+                (context.resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) != UI_MODE_TYPE_TELEVISION
         fun supportsPip(context: Context): Boolean =
             context.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) &&
                 (context.resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) != UI_MODE_TYPE_TELEVISION
@@ -192,6 +199,10 @@ class PlayerActivity: Activity() {
             isClickable = false; isFocusable = false
         }
         layout.addView(clock,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.END).apply { topMargin = dp(16); marginEnd = dp(20) })
+        if (supportsGestures(this) && playbackPrefs.getBoolean("touchGestures",true)) {
+            volumeControlStream = AudioManager.STREAM_MUSIC
+            gestures = PlaybackGestures(this,layout)
+        }
         setContentView(layout)
         if (pipAvailable) {
             ContextCompat.registerReceiver(this, pipReceiver, IntentFilter(pipControlAction), ContextCompat.RECEIVER_NOT_EXPORTED)
@@ -200,6 +211,13 @@ class PlayerActivity: Activity() {
         if (showClock) updateClock()
         view.requestFocus()
         enterImmersiveMode()
+    }
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        val controls = gestures
+        if (controls == null || !::view.isInitialized || isInPictureInPictureMode ||
+            (event.source and android.view.InputDevice.SOURCE_TOUCHSCREEN) != android.view.InputDevice.SOURCE_TOUCHSCREEN)
+            return super.dispatchTouchEvent(event)
+        return controls.dispatch(event,view.isControllerFullyVisible) { super.dispatchTouchEvent(it) }
     }
     private fun dp(n: Int) = (n * resources.displayMetrics.density + .5f).toInt()
     private fun updateClock() {
@@ -281,6 +299,7 @@ class PlayerActivity: Activity() {
     override fun onPictureInPictureModeChanged(inPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(inPictureInPictureMode,newConfig)
         if (!::view.isInitialized) return
+        gestures?.pipChanged(inPictureInPictureMode)
         if (inPictureInPictureMode) view.hideController()
         view.useController = !inPictureInPictureMode
         stats.visibility = if (debug && !inPictureInPictureMode) View.VISIBLE else View.GONE
@@ -299,13 +318,14 @@ class PlayerActivity: Activity() {
     }
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        gestures?.clear()
         enterImmersiveMode()
     }
     override fun onStart() {
         super.onStart(); val m = map ?: return
         if (player != null || isFinishing) return
         played = false; completedSaved = false; lastSaved = resume; lastSavedAt = android.os.SystemClock.elapsedRealtime(); lastUploadAt = lastSavedAt
-        val r = TdRangeReader(); reader = r; val source = VirtualMedia(m,r); media = source
+        val r = TdRangeReader(this,recycleCache = playbackPrefs.getBoolean("limitCache",true)); reader = r; val source = VirtualMedia(m,r); media = source
         val am = getSystemService(ActivityManager::class.java)
         val info = ActivityManager.MemoryInfo()
         am?.getMemoryInfo(info)
@@ -338,6 +358,7 @@ class PlayerActivity: Activity() {
         if(flush || now-lastUploadAt >= 120000) { lastUploadAt = now; HistorySync.request(this) }
     }
     private fun stopPlayback() {
+        gestures?.clear()
         handler.removeCallbacks(ticker)
         diagnostics?.close(); diagnostics = null
         player?.let { p -> checkpoint(p,true); resume = if(p.playbackState == Player.STATE_ENDED) 0 else p.currentPosition.coerceAtLeast(0); playWhenReady = p.playWhenReady

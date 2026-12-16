@@ -155,5 +155,38 @@ fun main() {
         check(pipSeekPosition(Long.MAX_VALUE-1,Long.MAX_VALUE,true) == Long.MAX_VALUE)
         check(pipSeekPosition(-1,60000,false) == 0L)
     }
+    test("touch zones and direction protect taps, center and horizontal gestures") {
+        check(TouchPolicy.side(100f,900f) == TouchSide.BRIGHTNESS)
+        check(TouchPolicy.side(800f,900f) == TouchSide.VOLUME)
+        check(TouchPolicy.side(450f,900f) == null)
+        check(TouchPolicy.side(-1f,900f) == null && TouchPolicy.side(0f,0f) == null)
+        check(TouchPolicy.direction(3f,4f,10f) == DragDirection.UNDECIDED)
+        check(TouchPolicy.direction(22f,4f,10f) == DragDirection.REJECTED)
+        check(TouchPolicy.direction(5f,-20f,10f) == DragDirection.VERTICAL)
+        check(TouchPolicy.direction(5f,20f,10f) == DragDirection.VERTICAL)
+    }
+    test("touch brightness restores system and volume clamps to available steps") {
+        check(TouchPolicy.brightness(-.2f) == -1f)
+        check(TouchPolicy.brightness(0f) == -1f)
+        check(TouchPolicy.brightness(.01f) == .03f)
+        check(TouchPolicy.brightness(1.2f) == 1f)
+        check(TouchPolicy.volume(.5f,0,15) == 8)
+        check(TouchPolicy.volume(-.3f,1,15) == 1)
+        check(TouchPolicy.volume(1.3f,1,15) == 15)
+        check(TouchPolicy.volume(.3f,2,2) == 2)
+        check(TouchPolicy.change(.5f,50f,100f) > 1f)
+        check(TouchPolicy.change(.5f,-50f,100f) < 0f)
+    }
+    test("cache threshold adapts to free disk and avoids recycling available or completed files") {
+        val m = StreamCachePolicy.MIB
+        check(StreamCachePolicy.limit(511*m) == 64*m)
+        check(StreamCachePolicy.limit(512*m) == 128*m)
+        check(StreamCachePolicy.limit(2048*m) == 256*m)
+        check(StreamCachePolicy.shouldRecycle(64*m,100*m,false,0,10000))
+        check(!StreamCachePolicy.shouldRecycle(64*m-1,100*m,false,0,10000))
+        check(!StreamCachePolicy.shouldRecycle(256*m,4096*m,true,0,10000))
+        check(!StreamCachePolicy.shouldRecycle(256*m,4096*m,false,1,10000))
+        check(!StreamCachePolicy.shouldRecycle(256*m,4096*m,false,0,9999))
+    }
     println("$passed checks passed")
 }

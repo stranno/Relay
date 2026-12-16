@@ -1,6 +1,10 @@
 package relay.app
 
 import org.drinkless.tdlib.TdApi
+import android.content.Context
+import android.os.SystemClock
+import relay.core.StreamCachePolicy
+import java.io.File
 import relay.core.Piece
 import relay.core.RangeReader
 import java.io.IOException
@@ -8,7 +12,19 @@ import java.io.RandomAccessFile
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Single consumer; no duplicated RAM cache. TDLib owns its on-disk files. */
-class TdRangeReader(private val window: Long = 16L * 1024 * 1024) : RangeReader {
+class TdRangeReader(context: Context, private val recycleCache: Boolean = true,
+                    private val window: Long = 16L * 1024 * 1024) : RangeReader {
+    private val cacheRoot = File(context.applicationContext.filesDir,"tdlib/files")
+    private val client = Telegram.cacheClient()
+    private var lastRecycle = -10_000L
+    private fun clearRange() { requestedStart = -1; requestedEnd = -1; lastRequest = 0L; local = null }
+    private fun releaseFile(id: Int) {
+        if (id == -1) return
+        if (recycleCache) MediaCache.release(client,id,cacheRoot)
+        else if (Telegram.cacheClient() === client) runCatching { Telegram.send(TdApi.CancelDownloadFile(id,false)) }
+    }
+    private fun waitForCache() = MediaCache.awaitIdle(client) { closed.get() || Telegram.cacheClient() !== client }
+
     private val closed = AtomicBoolean(false)
     private var activeId = -1
     private var requestedStart = -1L
@@ -31,8 +47,11 @@ class TdRangeReader(private val window: Long = 16L * 1024 * 1024) : RangeReader 
         checkOpen()
         val desired = minOf(length, 64 * 1024)
         if (activeId != piece.fileId) {
-            if (activeId != -1) Telegram.send(TdApi.CancelDownloadFile(activeId, false))
-            resetHandle(); activeId = piece.fileId; requestedStart = -1; requestedEnd = -1; lastRequest = 0L; local = null
+            resetHandle()
+            releaseFile(activeId)
+            activeId = -1; clearRange()
+            waitForCache()
+            checkOpen(); activeId = piece.fileId; lastRecycle = -10_000L
         }
         val deadline = System.nanoTime() + 45_000_000_000L
         while (true) {
@@ -59,6 +78,20 @@ class TdRangeReader(private val window: Long = 16L * 1024 * 1024) : RangeReader 
             val now = System.nanoTime()
             if (now >= deadline) throw IOException("Timed out waiting for byte $position in file ${piece.fileId}")
             if (position < requestedStart || position >= requestedEnd || (now - lastRequest > 3_000_000_000L && state?.isDownloadingActive != true)) {
+                // Recycle only on a cache miss, just before a new range request.
+                // Existing Media3 samples remain untouched. Re-read state after
+                // TDLib acknowledges deletion; never trust the former file handle.
+                val candidate = state
+                val tick = SystemClock.elapsedRealtime()
+                if (recycleCache && candidate != null && StreamCachePolicy.shouldRecycle(
+                        MediaCache.allocated(candidate.path),cacheRoot.usableSpace,
+                        candidate.isDownloadingCompleted,bytes,tick-lastRecycle)) {
+                    lastRecycle = tick
+                    status = "Recycling cached ranges for file ${piece.fileId}"
+                    resetHandle(); clearRange()
+                    MediaCache.release(client,piece.fileId,cacheRoot)
+                    waitForCache(); checkOpen()
+                }
                 val limit = minOf(window, piece.fileSize-position)
                 if (limit <= 0) throw IOException("Invalid file range")
                 local = (Telegram.call(TdApi.DownloadFile(piece.fileId,32,position,limit,false)) { closed.get() } as TdApi.File).local
@@ -72,6 +105,6 @@ class TdRangeReader(private val window: Long = 16L * 1024 * 1024) : RangeReader 
     fun cancel() { closed.set(true) }
     override fun close() {
         cancel()
-        synchronized(this) { if (activeId != -1) Telegram.send(TdApi.CancelDownloadFile(activeId,false)); resetHandle(); activeId = -1 }
+        synchronized(this) { resetHandle(); releaseFile(activeId); activeId = -1; clearRange() }
     }
 }

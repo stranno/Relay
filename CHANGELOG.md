@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.14 — Touch gestures and streaming disk cache
+
+- Add native vertical brightness/volume gestures in the outer thirds of the mobile player with temporary percentage feedback and a system-brightness fallback below the minimum. Protect visible Media3 controls, taps, horizontal gestures, TV and PiP. Add a persistent switch under Playback settings.
+- Add opt-out best-effort TDLib cache recycling on part transitions, player release and new range requests for large partial files. Select 64/128/256 MiB thresholds based on free storage; preserve the active read and buffered samples, wait for deletion acknowledgement and keep the original RAM targets.
+- Add an explicit Clean media cache action for eligible documents/audio/video through OptimizeStorage, excluding Saved Messages and unassigned files. No raw file unlinking, message deletion or changes to history, signing, updater or PiP actions.
+- Add three JVM policy checks. Android compilation, live gestures and real TDLib cache reclamation remain pending.
+
 ## 0.1.13 — Native PiP playback actions
 
 - Add native PiP rewind 10 seconds, play/pause and forward 10 seconds through RemoteAction and immutable PendingIntent callbacks to the existing Media3 player. Update actions when playback state or available commands change; prioritize play/pause on devices with fewer action slots.

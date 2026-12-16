@@ -25,6 +25,7 @@ object Telegram {
     @Volatile private var native: Client? = null
     @Volatile var closedForExit = false; private set
     fun hasClient() = native != null
+    internal fun cacheClient(): Client? = native?.takeIf { isReady() }
     fun isReady() = native != null && !closedForExit && auth is TdApi.AuthorizationStateReady
     @Synchronized fun closeForExit() {
         closedForExit = true
@@ -169,7 +170,7 @@ object Telegram {
                     networkHandler.post { refreshNetwork(false) }
                     send(TdApi.GetMe()) { me -> if (me is TdApi.User && isReady()) { accountId = me.id; HistorySync.request(app) } }
                 }
-                if (auth is TdApi.AuthorizationStateClosed) native = null
+                if (auth is TdApi.AuthorizationStateClosed) { MediaCache.forget(native); native = null }
                 notifyAuth()
             }
         }, null, null)
