@@ -38,3 +38,5 @@ Android SDK Build Tools are not available here. Real APK signing, Android compil
 0.1.13: PASS all 20 standalone core checks, including native PiP ten-second seek position, boundary clamping, unknown duration and overflow. Android build, action delivery, controls and play/pause behavior require device validation.
 
 0.1.14: PASS all 23 standalone core checks. New tests: touch zone/direction classification; brightness system fallback and volume-step clamping; free-space thresholds and cache recycling eligibility. Android compilation, native gestures, actual TDLib deletion, storage recovery and streaming after deletion are not tested here.
+
+0.1.15: PASS all 26 standalone JVM checks, including balanced versus legacy cache decisions, probable video/archive classification and pinned/unknown visibility/order. Android build, TDLib metadata searches and cache barriers, UI gestures and real latency are not executed in this environment.

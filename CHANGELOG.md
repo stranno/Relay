@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.15 — Catalog favorites, gesture feedback and streaming latency
+
+- Show a vertical gesture level indicator on the opposite side of the screen from the touching finger; retain existing sensitivity and system-brightness fallback.
+- Prefer playback latency: recycle active partial files only below 512 MiB free, retain eviction of finished parts and on player release, and wait only for deletion of the requested file or a bulk operation. Optional legacy aggressive cache mode reproduces the previous policy for A/B tests.
+- Report first-frame latency, last seek-to-ready latency, range requests, active-file recycle attempts and cumulative cache wait in DBG and timing logs.
+- Default media chat filter checks bounded video/document search metadata (20 MB or greater), preserves unknown chats on errors and keeps Saved Messages visible. Cache classification locally by account and last message for up to 12 hours. General settings can restore all chats; refresh rechecks classification.
+- Pin/unpin chats through long press or a remote-friendly menu. Local account-specific pins stay at the top and bypass the filter.
+
 ## 0.1.14 — Touch gestures and streaming disk cache
 
 - Add native vertical brightness/volume gestures in the outer thirds of the mobile player with temporary percentage feedback and a system-brightness fallback below the minimum. Protect visible Media3 controls, taps, horizontal gestures, TV and PiP. Add a persistent switch under Playback settings.

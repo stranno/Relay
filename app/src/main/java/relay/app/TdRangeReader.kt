@@ -13,7 +13,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** Single consumer; no duplicated RAM cache. TDLib owns its on-disk files. */
 class TdRangeReader(context: Context, private val recycleCache: Boolean = true,
-                    private val window: Long = 16L * 1024 * 1024) : RangeReader {
+                    private val window: Long = 16L * 1024 * 1024, private val aggressive: Boolean = false) : RangeReader {
     private val cacheRoot = File(context.applicationContext.filesDir,"tdlib/files")
     private val client = Telegram.cacheClient()
     private var lastRecycle = -10_000L
@@ -23,7 +23,19 @@ class TdRangeReader(context: Context, private val recycleCache: Boolean = true,
         if (recycleCache) MediaCache.release(client,id,cacheRoot)
         else if (Telegram.cacheClient() === client) runCatching { Telegram.send(TdApi.CancelDownloadFile(id,false)) }
     }
-    private fun waitForCache() = MediaCache.awaitIdle(client) { closed.get() || Telegram.cacheClient() !== client }
+    val cacheMode get() = if (!recycleCache) "off" else if (aggressive) "legacy" else "balanced"
+    @Volatile var cacheWaitMs = 0L; private set
+    @Volatile var recycleCount = 0; private set
+    @Volatile var rangeRequests = 0; private set
+    private fun waitForCache(id: Int) {
+        val started = SystemClock.elapsedRealtime()
+        try { MediaCache.awaitIdle(client,id,recycleCache && aggressive) { closed.get() || Telegram.cacheClient() !== client } }
+        finally {
+            val elapsed = SystemClock.elapsedRealtime() - started
+            cacheWaitMs += elapsed
+            if(elapsed >= 10L) android.util.Log.i("RelayTiming", "cache_wait_delta_ms=$elapsed total_ms=$cacheWaitMs mode=$cacheMode")
+        }
+    }
 
     private val closed = AtomicBoolean(false)
     private var activeId = -1
@@ -50,7 +62,7 @@ class TdRangeReader(context: Context, private val recycleCache: Boolean = true,
             resetHandle()
             releaseFile(activeId)
             activeId = -1; clearRange()
-            waitForCache()
+            waitForCache(piece.fileId)
             checkOpen(); activeId = piece.fileId; lastRecycle = -10_000L
         }
         val deadline = System.nanoTime() + 45_000_000_000L
@@ -83,17 +95,19 @@ class TdRangeReader(context: Context, private val recycleCache: Boolean = true,
                 // TDLib acknowledges deletion; never trust the former file handle.
                 val candidate = state
                 val tick = SystemClock.elapsedRealtime()
-                if (recycleCache && candidate != null && StreamCachePolicy.shouldRecycle(
-                        MediaCache.allocated(candidate.path),cacheRoot.usableSpace,
-                        candidate.isDownloadingCompleted,bytes,tick-lastRecycle)) {
-                    lastRecycle = tick
+                val free = if (recycleCache) cacheRoot.usableSpace else Long.MAX_VALUE
+                if (recycleCache && (aggressive || free < 512 * StreamCachePolicy.MIB) && candidate != null && StreamCachePolicy.shouldRecycle(
+                        MediaCache.allocated(candidate.path),free,
+                        candidate.isDownloadingCompleted,bytes,tick-lastRecycle,aggressive)) {
+                    lastRecycle = tick; recycleCount++
                     status = "Recycling cached ranges for file ${piece.fileId}"
                     resetHandle(); clearRange()
                     MediaCache.release(client,piece.fileId,cacheRoot)
-                    waitForCache(); checkOpen()
+                    waitForCache(piece.fileId); checkOpen()
                 }
                 val limit = minOf(window, piece.fileSize-position)
                 if (limit <= 0) throw IOException("Invalid file range")
+                rangeRequests++
                 local = (Telegram.call(TdApi.DownloadFile(piece.fileId,32,position,limit,false)) { closed.get() } as TdApi.File).local
                 requestedStart = position; requestedEnd = position+limit; lastRequest = now
                 status = "Buffering file ${piece.fileId} @ $position"

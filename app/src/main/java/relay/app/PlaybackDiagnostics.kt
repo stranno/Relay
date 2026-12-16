@@ -30,7 +30,7 @@ import java.util.concurrent.TimeUnit
 class ReadHead { @Volatile var position = -1L }
 
 @OptIn(UnstableApi::class)
-class PlaybackDiagnostics(context: Context, private val map: PieceMap, val head: ReadHead) : AnalyticsListener, Player.Listener, AutoCloseable {
+class PlaybackDiagnostics(context: Context, private val map: PieceMap, val head: ReadHead, private val reader: TdRangeReader) : AnalyticsListener, Player.Listener, AutoCloseable {
     private val dir = File(context.filesDir, "tdlib/files")
     private val rate = ReceiveRate()
     private val stalls = RebufferStats()
@@ -38,6 +38,17 @@ class PlaybackDiagnostics(context: Context, private val map: PieceMap, val head:
     private var decoder = "—"
     private var decoderKind = "unknown"
     private var dropped = 0L
+    private val started = SystemClock.elapsedRealtime()
+    private var firstFrameMs: Long? = null
+    private var pendingSeekAt: Long? = null
+    private var lastSeekMs: Long? = null
+    private var seekCount = 0
+    override fun onRenderedFirstFrame(eventTime: AnalyticsListener.EventTime, output: Any, renderTimeMs: Long) {
+        if (firstFrameMs == null) {
+            firstFrameMs = (SystemClock.elapsedRealtime() - started).coerceAtLeast(0)
+            android.util.Log.i("RelayTiming", "first_frame_ms=$firstFrameMs mode=${reader.cacheMode} cache_wait_ms=${reader.cacheWaitMs} ranges=${reader.rangeRequests} recycles=${reader.recycleCount}")
+        }
+    }
     @Volatile var visible = false
     @Volatile private var sample = Sample()
     private var lastDiskMs = -1L
@@ -71,8 +82,13 @@ class PlaybackDiagnostics(context: Context, private val map: PieceMap, val head:
     override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) { dropped += droppedFrames.toLong() }
     override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
         if (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) stalls.seek(SystemClock.elapsedRealtime())
+        if (reason == Player.DISCONTINUITY_REASON_SEEK) pendingSeekAt = SystemClock.elapsedRealtime()
     }
     override fun onEvents(player: Player, events: Player.Events) {
+        if (player.playbackState == Player.STATE_READY) pendingSeekAt?.let { start ->
+            lastSeekMs = (SystemClock.elapsedRealtime() - start).coerceAtLeast(0); seekCount++; pendingSeekAt = null
+            android.util.Log.i("RelayTiming", "seek_ready_ms=$lastSeekMs count=$seekCount mode=${reader.cacheMode} cache_wait_ms=${reader.cacheWaitMs} ranges=${reader.rangeRequests} recycles=${reader.recycleCount}")
+        }
         stalls.update(SystemClock.elapsedRealtime(), player.isPlaying, player.playbackState == Player.STATE_BUFFERING,
             player.playbackState == Player.STATE_READY, player.playWhenReady && player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE)
     }
@@ -94,6 +110,8 @@ class PlaybackDiagnostics(context: Context, private val map: PieceMap, val head:
             appendLine("RX app ${f(s.rx.currentMbps)} / avg ${f(s.rx.averageMbps)} Mbps")
             appendLine("Part (read) ${part ?: "—"}/${map.pieces.size} · ${map.size / 1000000} MB · avg file ${f(totalMbps)} Mbps")
             appendLine(readerStatus)
+            appendLine("First frame ${firstFrameMs?.let { "$it ms" } ?: "—"} · seek ready ${lastSeekMs?.let { "$it ms" } ?: "—"} ($seekCount)")
+            appendLine("Cache ${reader.cacheMode} · ranges ${reader.rangeRequests} · recycle ${reader.recycleCount} · cache wait ${reader.cacheWaitMs} ms")
             appendLine("TDLib files (allocated) ${s.disk?.div(1048576) ?: "—"} MiB")
             appendLine("Buffer ${f(p.totalBufferedDuration / 1000.0)} s · $state")
             append("Stalls ${stalls.count} · ${f(stalls.totalMs(now) / 1000.0)} s${if (stalls.active) " (active)" else ""}")

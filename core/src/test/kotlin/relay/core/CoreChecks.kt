@@ -188,5 +188,34 @@ fun main() {
         check(!StreamCachePolicy.shouldRecycle(256*m,4096*m,false,1,10000))
         check(!StreamCachePolicy.shouldRecycle(256*m,4096*m,false,0,9999))
     }
+    test("balanced cache avoids active-file eviction unless free space is critical; legacy retains v0.1.14 thresholds") {
+        val m = StreamCachePolicy.MIB
+        check(!StreamCachePolicy.shouldRecycle(1024*m,4096*m,false,0,10000))
+        check(!StreamCachePolicy.shouldRecycle(256*m,512*m,false,0,10000))
+        check(StreamCachePolicy.shouldRecycle(64*m,511*m,false,0,10000))
+        check(StreamCachePolicy.shouldRecycle(256*m,4096*m,false,0,10000,true))
+        check(StreamCachePolicy.shouldRecycle(128*m,512*m,false,0,10000,true))
+        check(!StreamCachePolicy.shouldRecycle(256*m,4096*m,true,0,10000,true))
+        check(!StreamCachePolicy.shouldRecycle(256*m,4096*m,false,1,10000,true))
+    }
+    test("catalog media heuristic recognizes video, raw splits and archives at 20 MB without treating images as films") {
+        val m = ChatCatalogPolicy.MIN_MEDIA_BYTES
+        check(ChatCatalogPolicy.probable("film.MKV",m))
+        check(ChatCatalogPolicy.probable("film.mkv.002",m))
+        check(ChatCatalogPolicy.probable("film.part01.rar",m))
+        check(ChatCatalogPolicy.probable("film.7z.001",m))
+        check(ChatCatalogPolicy.probable("",m,true))
+        check(!ChatCatalogPolicy.probable("film.mp4",m-1))
+        check(!ChatCatalogPolicy.probable("photo.png",m*2))
+        check(!ChatCatalogPolicy.probable("notes.pdf",m*2))
+        check(!ChatCatalogPolicy.probable("audio.flac",m*2))
+    }
+    test("catalog keeps unchecked and pinned chats visible and preserves order within pinned and unpinned groups") {
+        check(ChatCatalogPolicy.visible(false,null,false))
+        check(!ChatCatalogPolicy.visible(false,false,false))
+        check(ChatCatalogPolicy.visible(true,false,false))
+        check(ChatCatalogPolicy.visible(false,false,true))
+        check(ChatCatalogPolicy.ordered(listOf(1L,2L,3L,4L),{it},setOf(4L,2L)) == listOf(2L,4L,1L,3L))
+    }
     println("$passed checks passed")
 }

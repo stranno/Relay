@@ -325,7 +325,7 @@ class PlayerActivity: Activity() {
         super.onStart(); val m = map ?: return
         if (player != null || isFinishing) return
         played = false; completedSaved = false; lastSaved = resume; lastSavedAt = android.os.SystemClock.elapsedRealtime(); lastUploadAt = lastSavedAt
-        val r = TdRangeReader(this,recycleCache = playbackPrefs.getBoolean("limitCache",true)); reader = r; val source = VirtualMedia(m,r); media = source
+        val r = TdRangeReader(this,recycleCache = playbackPrefs.getBoolean("limitCache",true), aggressive = playbackPrefs.getBoolean("legacyCache",false)); reader = r; val source = VirtualMedia(m,r); media = source
         val am = getSystemService(ActivityManager::class.java)
         val info = ActivityManager.MemoryInfo()
         am?.getMemoryInfo(info)
@@ -334,7 +334,7 @@ class PlayerActivity: Activity() {
             .setTargetBufferBytes(policy.targetBytes).setPrioritizeTimeOverSizeThresholds(false).setBackBuffer(0,false).build()
         val p = ExoPlayer.Builder(this).setLoadControl(buffers).build(); player = p; view.player = p
         val head = ReadHead()
-        val d = PlaybackDiagnostics(this, m, head); diagnostics = d; d.visible = debug && !isInPictureInPictureMode
+        val d = PlaybackDiagnostics(this, m, head, r); diagnostics = d; d.visible = debug && !isInPictureInPictureMode
         p.addAnalyticsListener(d); p.addListener(d)
         p.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) { updatePip() }

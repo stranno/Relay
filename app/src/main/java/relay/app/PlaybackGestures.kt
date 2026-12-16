@@ -1,7 +1,9 @@
 package relay.app
 
 import android.app.Activity
-import android.content.res.ColorStateList
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -16,7 +18,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ProgressBar
+
 import android.widget.TextView
 import relay.core.DragDirection
 import relay.core.TouchPolicy
@@ -39,26 +41,38 @@ internal class PlaybackGestures(private val activity: Activity, layout: FrameLay
     private val label = TextView(activity).apply {
         textSize = 17f; setTextColor(Color.WHITE); typeface = Typeface.MONOSPACE; gravity = Gravity.CENTER
     }
-    private val bar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
-        max = 100; progressTintList = ColorStateList.valueOf(Color.WHITE)
-        progressBackgroundTintList = ColorStateList.valueOf(0x55FFFFFF)
+    private val bar = object : View(activity) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private var level: Int? = null
+        fun setLevel(value: Int?) { level = value; invalidate() }
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val r = dp(4).toFloat(); val w = width.toFloat(); val h = height.toFloat()
+            paint.color = 0x55FFFFFF
+            canvas.drawRoundRect(RectF(0f,0f,w,h),r,r,paint)
+            level?.let { value ->
+                val top = h * (1f - value.coerceIn(0,100)/100f)
+                if (top < h) { paint.color = Color.WHITE; canvas.drawRoundRect(RectF(0f,top,w,h),r,r,paint) }
+            }
+        }
     }
     private val panel = LinearLayout(activity).apply {
-        orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(dp(14),dp(10),dp(14),dp(10))
+        orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(dp(10),dp(10),dp(10),dp(10))
         background = GradientDrawable().apply { setColor(0xC0101418.toInt()); cornerRadius = dp(8).toFloat() }
-        addView(label,LinearLayout.LayoutParams(-1,-2))
-        addView(bar,LinearLayout.LayoutParams(dp(108),dp(5)).apply { topMargin = dp(7) })
+        addView(bar,LinearLayout.LayoutParams(dp(9),dp(100)))
+        addView(label,LinearLayout.LayoutParams(-2,-2).apply { topMargin = dp(8) })
         visibility = View.GONE; isClickable = false; isFocusable = false
     }
     private val hide = Runnable { panel.visibility = View.GONE }
     init { layout.addView(panel,FrameLayout.LayoutParams(-2,-2,Gravity.CENTER_VERTICAL or Gravity.START)) }
     private fun show(which: TouchSide, text: String, percent: Int?) {
+        // Place feedback on the opposite side of the screen, outside the touching third.
         panel.layoutParams = FrameLayout.LayoutParams(-2,-2,Gravity.CENTER_VERTICAL or
-            (if (which == TouchSide.BRIGHTNESS) Gravity.START else Gravity.END)).apply {
-            marginStart = dp(24); marginEnd = dp(24)
+            (if (which == TouchSide.BRIGHTNESS) Gravity.RIGHT else Gravity.LEFT)).apply {
+            leftMargin = dp(24); rightMargin = dp(24)
         }
         label.text = text; bar.visibility = if (percent == null) View.GONE else View.VISIBLE
-        bar.progress = percent ?: 0; panel.visibility = View.VISIBLE
+        bar.setLevel(percent); panel.visibility = View.VISIBLE
         handler.removeCallbacks(hide); handler.postDelayed(hide,850)
     }
     private fun systemBrightness(): Float = runCatching {

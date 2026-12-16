@@ -222,6 +222,30 @@ object Telegram {
         }
         return ids.map { call(TdApi.GetChat(it)) as TdApi.Chat }
     }
+    /** Bounded metadata search across the chat, including forum topics. Never downloads media. */
+    fun probableMedia(chatId: Long, cancelled: () -> Boolean): Boolean {
+        val filters = arrayOf<TdApi.SearchMessagesFilter>(TdApi.SearchMessagesFilterVideo(), TdApi.SearchMessagesFilterDocument())
+        for (kind in filters) {
+            var from = 0L
+            for (pageIndex in 0 until 2) {
+                if (cancelled()) throw IOException("Catalog scan cancelled")
+                val q = TdApi.SearchChatMessages().apply {
+                    this.chatId = chatId; query = ""; fromMessageId = from; offset = 0; limit = 50; filter = kind
+                }
+                val page = call(q,cancelled) as TdApi.FoundChatMessages
+                for (m in page.messages) {
+                    val video = m.content as? TdApi.MessageVideo
+                    if (video != null && relay.core.ChatCatalogPolicy.probable(video.video.fileName,video.video.video.size,true)) return true
+                    val document = m.content as? TdApi.MessageDocument
+                    if (document != null && relay.core.ChatCatalogPolicy.probable(document.document.fileName,document.document.document.size)) return true
+                }
+                val next = page.nextFromMessageId
+                if (next == 0L || next == from) break
+                from = next
+            }
+        }
+        return false // no qualifying file in the bounded sample, not proof of absence
+    }
     data class Topic(val id: Long, val name: String, val legacy: Boolean)
     // TDLib changed forum topic IDs from message-thread IDs to forum-topic IDs.
     // Reflection is confined to this compatibility adapter; no guessed conversions.

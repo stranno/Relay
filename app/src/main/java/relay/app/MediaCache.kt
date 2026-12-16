@@ -11,7 +11,7 @@ import java.util.concurrent.TimeUnit
 
 /** TDLib owns its cache. Never unlink/truncate files behind its back. All deletion
  * requests retain a barrier until TDLib acknowledges them, including after a timeout.
- * Readers wait before changing files or reopening a recycled range. */
+ * Readers wait only for their own file or a bulk cleanup. */
 internal object MediaCache {
     private data class Key(val client: Client, val id: Int)
     private val pending = mutableMapOf<Key, CountDownLatch>()
@@ -54,12 +54,12 @@ internal object MediaCache {
     /** Called only by the Media3 loader, never the main thread. A timeout does not
      * remove an outstanding deletion barrier: no read may race a late deletion. */
     @Throws(IOException::class)
-    fun awaitIdle(client: Client?, cancelled: () -> Boolean) {
+    fun awaitIdle(client: Client?, fileId: Int, allFiles: Boolean, cancelled: () -> Boolean) {
         if (client == null) return
         val deadline = System.nanoTime() + 12_000_000_000L
         while (true) {
             if (cancelled() || Thread.currentThread().isInterrupted) throw IOException("Stream cancelled")
-            val next = synchronized(this) { pending.entries.firstOrNull { it.key.client === client }?.value } ?: return
+            val next = synchronized(this) { if(allFiles) pending.entries.firstOrNull { it.key.client === client }?.value else pending[Key(client,-1)] ?: pending[Key(client,fileId)] } ?: return
             if (System.nanoTime() >= deadline) throw IOException("Timed out waiting for TDLib cache cleanup")
             try { next.await(100,TimeUnit.MILLISECONDS) } catch (e: InterruptedException) {
                 Thread.currentThread().interrupt(); throw IOException("Stream cancelled",e)

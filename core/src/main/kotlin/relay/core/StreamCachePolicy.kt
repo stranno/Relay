@@ -10,6 +10,6 @@ object StreamCachePolicy {
     }
     // Never recycle a complete file or a range that can still satisfy the current read.
     fun shouldRecycle(allocated: Long, free: Long, completed: Boolean,
-                      available: Long, elapsedSinceAttemptMs: Long): Boolean =
-        !completed && available <= 0 && allocated >= limit(free) && elapsedSinceAttemptMs >= 10_000
+                      available: Long, elapsedSinceAttemptMs: Long, aggressive: Boolean = false): Boolean =
+        (aggressive || free < 512 * MIB) && !completed && available <= 0 && allocated >= limit(free) && elapsedSinceAttemptMs >= 10_000
 }
