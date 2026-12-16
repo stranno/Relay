@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.8 — Playback clock and TDLib network recovery
+
+- Add an optional persistent playback clock with local time, remaining wall-clock playback time and projected finish time, accounting for playback speed, seeks, unknown duration and midnight rollover. Toggle it independently of DBG while the player controls are visible. Use system Droid Sans Mono for the clock, with a native monospace fallback and no bundled font.
+- Observe TDLib connection state and Android default-network changes, and refresh TDLib network connections after background/resume. Add a manual Reconnect action without deleting the session.
+- Retry read-only catalog tasks once after request timeout when a network is available; avoid unnecessary LoadChats requests when enough chat IDs are already known. Include connection state in catalog errors. No periodic pings or wake locks.
+- Keep streaming buffers, history format and sync writes, Media3, signing and updater unchanged. 18 standalone core checks passed; Android compilation and actual sleep/reconnect behavior pending.
+
 ## 0.1.7 — Immersive playback and history indicators
 
 - Explicitly hide both Android system bars during playback, with transient swipe reveal and restoration on resume, window focus and configuration changes. Keep Media3 aspect ratio behavior unchanged.

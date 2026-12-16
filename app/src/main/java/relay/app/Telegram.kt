@@ -2,6 +2,12 @@ package relay.app
 
 import android.content.Context
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import org.drinkless.tdlib.Client
 import org.drinkless.tdlib.TdApi
 import relay.core.RemoteFile
@@ -18,6 +24,83 @@ import android.util.Base64
 object Telegram {
     @Volatile private var native: Client? = null
     fun isReady() = native != null && auth is TdApi.AuthorizationStateReady
+    @Volatile var connectionState: TdApi.ConnectionState? = null; private set
+    private val networkHandler by lazy { Handler(Looper.getMainLooper()) }
+    private var connectivity: ConnectivityManager? = null
+    private var networkCallbackRegistered = false
+    private data class NetworkSnapshot(val network: Network?, val transport: String, val validated: Boolean)
+    private var lastNetwork: NetworkSnapshot? = null
+    private var lastNetworkClient: Client? = null
+    private var lastPausedAt = -1L
+    private val networkChanged = Runnable { refreshNetwork(false) }
+    // Query the current default network outside the ConnectivityManager callback.
+    // Debounce transitions so an old network's onLost cannot override its replacement.
+    private fun scheduleNetworkRefresh() {
+        networkHandler.removeCallbacks(networkChanged)
+        networkHandler.postDelayed(networkChanged, 250)
+    }
+    @Synchronized private fun watchNetwork(context: Context) {
+        if (networkCallbackRegistered) return
+        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return
+        connectivity = cm
+        try {
+            cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) = scheduleNetworkRefresh()
+                override fun onLost(network: Network) = scheduleNetworkRefresh()
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = scheduleNetworkRefresh()
+            }, networkHandler)
+            networkCallbackRegistered = true
+        } catch (_: Exception) { /* Foreground refresh remains available. */ }
+    }
+    @Synchronized private fun refreshNetwork(force: Boolean): Boolean {
+        val client = native ?: return false
+        if (!isReady()) return false
+        val cm = connectivity ?: return false
+        return try {
+            val network = cm.activeNetwork
+            val caps = network?.let { cm.getNetworkCapabilities(it) }
+            val transport = when {
+                network == null -> "none"
+                caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true -> "other"
+                caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true -> "wifi"
+                caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true -> "mobile"
+                else -> "other"
+            }
+            val snapshot = NetworkSnapshot(network, transport, caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true)
+            if (force || client !== lastNetworkClient || snapshot != lastNetwork) {
+                val type: TdApi.NetworkType = when (transport) {
+                    "none" -> TdApi.NetworkTypeNone()
+                    "wifi" -> TdApi.NetworkTypeWiFi()
+                    "mobile" -> TdApi.NetworkTypeMobile()
+                    else -> TdApi.NetworkTypeOther()
+                }
+                client.send(TdApi.SetNetworkType(type)) { result ->
+                    if (result is TdApi.Error) android.util.Log.w("RelayNetwork", "SetNetworkType failed: ${result.code}")
+                }
+                lastNetwork = snapshot; lastNetworkClient = client
+                android.util.Log.d("RelayNetwork", "Network refresh: $transport; forced=$force")
+            }
+            network != null
+        } catch (e: Exception) { android.util.Log.w("RelayNetwork", "Network refresh failed: ${e.javaClass.simpleName}"); false }
+    }
+    // Activities hand off quickly during normal browsing/playback. Do not reopen
+    // connections for every such transition; refresh after a genuine pause instead.
+    @Synchronized fun activityPaused() { lastPausedAt = SystemClock.elapsedRealtime() }
+    @Synchronized fun activityResumed() {
+        val now = SystemClock.elapsedRealtime()
+        val slept = lastPausedAt >= 0 && now - lastPausedAt >= 1500
+        lastPausedAt = -1L
+        refreshNetwork(slept || connectionState !is TdApi.ConnectionStateReady)
+    }
+    fun reconnect(): Boolean = refreshNetwork(true)
+    fun connectionLabel(): String = when (connectionState) {
+        is TdApi.ConnectionStateReady -> "connected"
+        is TdApi.ConnectionStateWaitingForNetwork -> "waiting for network"
+        is TdApi.ConnectionStateConnecting -> "connecting"
+        is TdApi.ConnectionStateConnectingToProxy -> "connecting to proxy"
+        is TdApi.ConnectionStateUpdating -> "synchronizing"
+        else -> "unknown"
+    }
     @Volatile var accountId: Long = 0; private set
     @Volatile var auth: TdApi.AuthorizationState? = null; private set
     @Volatile var authError: String? = null; private set
@@ -46,7 +129,8 @@ object Telegram {
         val dir = File(app.filesDir, "tdlib").apply { mkdirs() }
         val files = File(dir, "files").apply { mkdirs() }
         Client.execute(TdApi.SetLogVerbosityLevel(0))
-        auth = null; authError = null
+        auth = null; authError = null; connectionState = null
+        watchNetwork(app)
         val client = Client.create({ obj ->
             if (obj is TdApi.UpdateMessageSendSucceeded || obj is TdApi.UpdateMessageSendFailed) {
                 if(sentMessages.size > 64) sentMessages.clear()
@@ -55,11 +139,18 @@ object Telegram {
                     is TdApi.UpdateMessageSendFailed -> sentMessages[obj.message.chatId to obj.oldMessageId] = false
                 }
             }
-            if (obj is TdApi.UpdateConnectionState && obj.state is TdApi.ConnectionStateReady && accountId != 0L) HistorySync.request(app)
+            if (obj is TdApi.UpdateConnectionState) {
+                val wasReady = connectionState is TdApi.ConnectionStateReady
+                connectionState = obj.state
+                if (!wasReady && obj.state is TdApi.ConnectionStateReady && accountId != 0L) HistorySync.request(app)
+            }
             if (obj is TdApi.UpdateAuthorizationState) {
                 auth = obj.authorizationState; authError = null
                 if (auth !is TdApi.AuthorizationStateReady) accountId = 0
-                else send(TdApi.GetMe()) { me -> if (me is TdApi.User && isReady()) { accountId = me.id; HistorySync.request(app) } }
+                else {
+                    networkHandler.post { refreshNetwork(false) }
+                    send(TdApi.GetMe()) { me -> if (me is TdApi.User && isReady()) { accountId = me.id; HistorySync.request(app) } }
+                }
                 if (auth is TdApi.AuthorizationStateClosed) native = null
                 notifyAuth()
             }
@@ -93,7 +184,7 @@ object Telegram {
             val deadline = System.nanoTime() + 12_000_000_000L
             while (!done.await(100, TimeUnit.MILLISECONDS)) {
                 if (cancelled()) throw IOException("Request cancelled")
-                if (System.nanoTime() >= deadline) throw IOException("TDLib request timed out")
+                if (System.nanoTime() >= deadline) throw TdRequestTimeout()
             }
         }
         catch (e: InterruptedException) { Thread.currentThread().interrupt(); throw IOException("Request interrupted", e) }
@@ -102,8 +193,14 @@ object Telegram {
         return obj
     }
     fun chats(limit: Int): List<TdApi.Chat> {
-        try { call(TdApi.LoadChats(TdApi.ChatListMain(), limit.coerceAtMost(100))) } catch (e: TdException) { if (e.code != 404) throw e }
-        val ids = (call(TdApi.GetChats(TdApi.ChatListMain(), limit)) as TdApi.Chats).chatIds
+        fun knownIds() = (call(TdApi.GetChats(TdApi.ChatListMain(), limit)) as TdApi.Chats).chatIds
+        var ids = knownIds()
+        // Avoid a potentially network-bound LoadChats if TDLib already has enough rows.
+        if (ids.size < limit) {
+            try { call(TdApi.LoadChats(TdApi.ChatListMain(), (limit - ids.size).coerceIn(1,100))) }
+            catch (e: TdException) { if (e.code != 404) throw e }
+            ids = knownIds()
+        }
         return ids.map { call(TdApi.GetChat(it)) as TdApi.Chat }
     }
     data class Topic(val id: Long, val name: String, val legacy: Boolean)
@@ -145,3 +242,5 @@ object Telegram {
     }
 }
 class TdException(val code: Int, message: String): IOException("TDLib $code: $message")
+
+class TdRequestTimeout : IOException("TDLib request timed out")

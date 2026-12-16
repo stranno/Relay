@@ -306,12 +306,21 @@ class MainActivity : Activity() {
     private fun <T> task(work: () -> T, done: (T) -> Unit) {
         if (busy) return; busy = true; val current = token; status.text = "[TDLib] Loading…"
         worker.execute {
-            val result = runCatching(work)
+            // All calls through task() are read-only catalog operations. Never
+            // replay writes (history uploads, authentication, logout) here.
+            val account = Telegram.accountId
+            val result = runCatching {
+                try { work() } catch (e: TdRequestTimeout) {
+                    if (Thread.currentThread().isInterrupted || !Telegram.isReady() || Telegram.accountId != account || !Telegram.reconnect()) throw e
+                    runOnUiThread { if (!isDestroyed && !isFinishing && current == token) status.text = "[TDLib] Reconnecting; retrying…" }
+                    work()
+                }
+            }
             runOnUiThread {
                 if (isDestroyed || isFinishing) return@runOnUiThread
                 busy = false
                 if (current != token) return@runOnUiThread
-                result.onSuccess(done).onFailure { status.text = "[ERROR] ${it.message}" }
+                result.onSuccess(done).onFailure { status.text = "[ERROR] ${it.message} · ${Telegram.connectionLabel()}" }
             }
         }
     }
@@ -319,6 +328,7 @@ class MainActivity : Activity() {
         screen = "chats"; clear("RELAY / chats", "${chats.size} chats · Main list")
         action("Refresh") { showChats(true) }; action("More chats") { chatLimit += 100; showChats(true) }
         action("History") { historyMenu() }; action("Updates") { updater.menu() }
+        action("Reconnect") { Telegram.reconnect(); if (!busy) showChats(true) else status.text = "[TDLib] Reconnecting…" }
         action("Logout") { AlertDialog.Builder(this).setMessage("Log out of this Telegram session?").setNegativeButton("Cancel",null).setPositiveButton("Logout") { _,_ -> Telegram.authorize(TdApi.LogOut()) }.show() }
         rows(body,chats.map { c -> Row(c.title) { openChat(c) } })
         if(refresh) task({ Telegram.chats(chatLimit) }) { chats = it; showChats() }
@@ -403,10 +413,10 @@ class MainActivity : Activity() {
             .show()
     }
     override fun onResume() {
-        super.onResume(); active = true
+        super.onResume(); active = true; Telegram.activityResumed()
         watchHistory(); refreshFileProgress(); HistorySync.request(this)
     }
-    override fun onPause() { active = false; stopWatchingHistory(); super.onPause() }
+    override fun onPause() { Telegram.activityPaused(); active = false; stopWatchingHistory(); super.onPause() }
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig); if(busy) return; when(screen) { "files" -> showFiles(); "topics" -> showTopics(); "chats" -> showChats(); "auth" -> if (Telegram.auth is TdApi.AuthorizationStateWaitOtherDeviceConfirmation) renderAuth() }
     }

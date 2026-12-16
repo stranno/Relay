@@ -120,5 +120,21 @@ fun main() {
         check(progressPercent(r.copy(position=-1)) == 0)
         check(progressPercent(r.copy(position=Long.MAX_VALUE-1,duration=Long.MAX_VALUE)) == 99)
     }
+    test("clock projects remaining wall time at normal and variable speeds") {
+        check(remainingPlaybackMs(7200000,2700000,1f) == 4500000L)
+        check(remainingPlaybackMs(7200000,2700000,1.5f) == 3000000L)
+        check(remainingPlaybackMs(1000,999,2f) == 1L)
+        check(remainingPlaybackMs(1000,2000,1f) == 0L)
+        check(remainingPlaybackMs(1000,-100,1f) == 1000L)
+        check(remainingPlaybackMs(-9223372036854775807L,0,1f) == null)
+        check(remainingPlaybackMs(1000,0,0f) == null)
+        check(remainingPlaybackMs(1000,0,Float.NaN) == null)
+    }
+    test("clock end time crosses midnight and rejects overflow or unknown duration") {
+        val now = java.time.Instant.parse("2026-12-16T23:45:00Z").toEpochMilli()
+        check(projectedEndMs(now,1800000) == java.time.Instant.parse("2026-12-17T00:15:00Z").toEpochMilli())
+        check(projectedEndMs(now,null) == null)
+        check(projectedEndMs(Long.MAX_VALUE,1) == null)
+    }
     println("$passed checks passed")
 }

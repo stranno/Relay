@@ -1,8 +1,8 @@
-# Relay — v0.1.7 (development preview)
+# Relay — v0.1.8 (development preview)
 
 Relay is an independent, text-first Android and Android TV media browser for files available to your own Telegram account. No metadata service, Firebase, analytics, cover art or proprietary app credentials. Use only material you are authorized to access.
 
-**Status:** individual and raw split files, QR-first login and Saved Messages history upload work in user phone tests. v0.1.5 enforces a pinned signing certificate; v0.1.6 adds optional cross-device history; v0.1.7 adds immersive playback and progress bars in file listings and History. The new UI, cross-device merge behavior, in-app updater and Android TV/low-RAM performance still require systematic device validation. The development environment has no Android SDK.
+**Status:** individual and raw split files, QR-first login and Saved Messages history upload work in user phone tests. v0.1.5 enforces a pinned signing certificate; v0.1.6 adds optional cross-device history; v0.1.7 adds immersive playback and progress bars in file listings and History; v0.1.8 adds the optional playback clock and event-driven TDLib network recovery. The new UI, cross-device merge behavior, in-app updater and Android TV/low-RAM performance still require systematic device validation. The development environment has no Android SDK.
 
 ## Design
 
@@ -78,7 +78,14 @@ Relay selects a compatible ABI, downloads to a private cache, verifies declared 
 2. Relay automatically requests a login QR on a fresh setup. Scan it using the official Telegram app on a second device (Settings → Devices → Link Desktop Device). The QR is refreshed when TDLib supplies a new link. To use the phone number on the same device, choose `Use phone number instead` and confirm cancellation of the pending unauthenticated QR session; Relay restarts in phone mode. This only resets the local pending login instance, not a ready account session. Two-step password and basic email prompts are present. No password is persisted by Relay. The TDLib DB key is random and stored in app-private preferences; this is not a hardware-backed security guarantee.
 3. Pick a chat or channel from the main chat list. If it is a forum, choose its topic (first 100 topics in this version). `Scan older` loads up to five history pages and groups files in the loaded history; `Search` filters the loaded catalog only. `More chats` requests additional main-list chats. Archives/folders are not yet browsable.
 4. Select a media file to play. Binary parts must be named `Movie.mkv.001`, `Movie.mkv.002`, etc. Grouping rejects gaps or duplicate part numbers that can be detected; it cannot detect an absent trailing volume or a differently named release. It prompts before playing a numbered group. RAR/7z/ZIP are not treated as raw video parts.
-5. Tap the video for controls, or use the TV remote. `DBG` (or MENU key) displays diagnostic information. Resume state is saved every 30 seconds during playback and when leaving the player.
+5. Tap the video for controls, or use the TV remote. `DBG` (or MENU key) displays diagnostic information. Toggle `Clock ON/OFF` while the player controls are visible to keep a separate clock overlay on screen. Resume state is saved every 30 seconds during playback and when leaving the player.
+
+### Playback clock and connection recovery
+
+- The optional clock shows the device's local time, estimated remaining playback time and projected finish time (including a day offset after midnight). It is off by default, persists per installation and updates once per second only when enabled. The estimate uses the current playback speed and position; pauses/buffering show a projection assuming immediate uninterrupted resumption. Unknown durations show placeholders. No network request or extra media buffer is needed. The clock uses the system Droid Sans Mono font when available, falling back to Android monospace on other devices; no font is bundled.
+- Relay observes TDLib connection state and Android default-network changes. When returning after a pause of at least 1.5 seconds, or when TDLib is not ready to communicate, it reannounces the current network with `SetNetworkType`, which asks TDLib to reopen its connections. It also reacts to actual network changes, including switching between two Wi-Fi networks. This uses the normal `ACCESS_NETWORK_STATE` permission, not a foreground service, wake lock or polling keepalive.
+- Read-only catalog tasks retry once after a TDLib request timeout if a default network is available. The chat list skips `LoadChats` when the requested number of chats is already known to TDLib. A `Reconnect` action in the chat menu requests reconnection without logging out or deleting data. Failures include the last reported connection state. The original 12-second per-request timeout is unchanged; one retry can increase total wait time. A stuck native client or OS restriction may still require an app restart. Test on a phone after screen-off/Doze and network changes; see `adb logcat -s RelayNetwork` for reconnection events.
+
 
 ## Playback history and device synchronization (experimental)
 
@@ -107,11 +114,11 @@ Recommended first physical tests: single small self-owned MP4; binary split of t
 
 ## Known limitations / next gates
 
-- v0.1.7 has 16 passing standalone JVM checks. Android compilation and runtime validation of the new immersive mode and row indicators are pending. v0.1.6 compilation and Saved Messages JSON creation were confirmed by the user; systematic cross-device playback, in-app updates, Android TV, cross-part seeks and low-RAM performance still need device tests. No claim of production readiness.
+- v0.1.8 has 18 passing standalone JVM checks, including playback time and projected finish calculations. Android compilation and runtime validation of the clock and network recovery are pending. v0.1.6 compilation and Saved Messages JSON creation were confirmed by the user; systematic cross-device playback, in-app updates, Android TV, cross-part seeks and low-RAM performance still need device tests. No claim of production readiness.
 - Only one playback session, one active TDLib file request, no cross-part prefetch, no throughput-adaptive scheduling. Buffer target is not a strict memory limit.
 - TDLib manages the on-disk file cache. A finite download request does **not** imply a bounded total disk footprint; prior ranges may be retained. No eviction or low-storage guarantee yet. Stop cancels active downloads; clean storage using Android app management if needed (clear data also deletes the login).
 - No FFmpeg audio extension yet, so codec support depends on Media3 and device decoders. No mpv, external HTTP, RAR/7z/ZIP parsing, advanced gestures, incremental persistent catalog or global search yet.
-- TDLib connection states and network lifecycle are not yet tracked; resume after background/Doze can delay requests. Main list chat loading and forum pagination are basic; large chats may require multiple scans. File grouping is by chat/topic and exact basename; ambiguous same-name uploads are not resolved automatically.
+- TDLib connection states and network lifecycle are now tracked, with bounded catalog retries; recovery from deep sleep or a stuck native client is not yet verified on physical hardware. Main list chat loading and forum pagination are basic; large chats may require multiple scans. File grouping is by chat/topic and exact basename; ambiguous same-name uploads are not resolved automatically.
 - No authenticated server, no bypass of Telegram access controls, no scraping of proprietary TeveFlipe services. This project contains no TeveFlipe source or APK resources.
 
 ## References / third-party dependencies

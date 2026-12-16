@@ -24,3 +24,5 @@ Android SDK Build Tools are not available here. Real APK signing, Android compil
 0.1.6: JVM core tests executed successfully. Android compilation and TDLib Saved Messages integration (search, upload, edit, reconnect, cross-device playback) are not executed in this environment. Previous signing checks above are inherited from 0.1.5.
 
 0.1.7: PASS all 16 standalone core checks (including progress calculation for unseen entries, unknown durations, completion, rewinds, out-of-range positions and 64-bit limits). Android compilation and runtime checks of the new UI and immersive behavior remain pending.
+
+0.1.8: PASS 18 standalone core checks. New checks cover remaining playback time at normal/variable speed, invalid/unknown duration, clamping seeks, midnight crossing and overflow. Android connectivity callbacks, SetNetworkType, catalog timeout/retry behavior, overlay controls and physical resume/Doze testing are not executed in this environment.
