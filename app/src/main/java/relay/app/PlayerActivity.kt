@@ -9,7 +9,6 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
 import android.view.Gravity
-import android.view.KeyEvent
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.TextView
@@ -71,7 +70,6 @@ class PlayerActivity: Activity() {
     private lateinit var view: PlayerView
     private lateinit var stats: TextView
     private lateinit var clock: TextView
-    private lateinit var clockButton: android.widget.Button
     private var showClock = false
     private val playbackPrefs by lazy { getSharedPreferences("playback",Context.MODE_PRIVATE) }
     private val handler = Handler(Looper.getMainLooper())
@@ -111,55 +109,32 @@ class PlayerActivity: Activity() {
         stableKey = intent.getStringExtra("historyKey")
         resume = stableKey?.let { HistorySync.position(this,it) } ?: getSharedPreferences("history",Context.MODE_PRIVATE).getLong(key,0)
         lastSaved = resume; lastSavedAt = android.os.SystemClock.elapsedRealtime(); lastUploadAt = lastSavedAt
+        debug = playbackPrefs.getBoolean("showDebug",false)
+        showClock = playbackPrefs.getBoolean("showClock",false)
         val layout = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         view = PlayerView(this).apply { useController = true; controllerShowTimeoutMs = 4000; setShowSubtitleButton(true); setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING); isFocusable = true }
         layout.addView(view,FrameLayout.LayoutParams(-1,-1))
-        stats = TextView(this).apply { setTextColor(Color.rgb(131,217,155)); setBackgroundColor(0xB0101418.toInt()); textSize = 11f; typeface = android.graphics.Typeface.MONOSPACE; setPadding(12,12,12,12); visibility = android.view.View.GONE }
+        stats = TextView(this).apply { setTextColor(Color.rgb(131,217,155)); setBackgroundColor(0xB0101418.toInt()); textSize = 11f; typeface = android.graphics.Typeface.MONOSPACE; setPadding(12,12,12,12); visibility = if(debug) android.view.View.VISIBLE else android.view.View.GONE; isClickable = false; isFocusable = false }
         layout.addView(stats,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.START))
-        val debugButton = android.widget.Button(this).apply { text = "DBG"; textSize = 12f; contentDescription = "Toggle stream diagnostics"; setOnClickListener { toggleDebug() } }
-        // Keep the existing DBG button and add a separate clock toggle only while
-        // Media3 controls are visible. The actual clock remains visible if enabled.
-        val tools = android.widget.LinearLayout(this).apply {
-            orientation = android.widget.LinearLayout.HORIZONTAL
-            gravity = Gravity.END
-        }
-        showClock = playbackPrefs.getBoolean("showClock",false)
-        clockButton = android.widget.Button(this).apply {
-            text = if (showClock) "Clock ON" else "Clock OFF"
-            textSize = 12f; contentDescription = "Toggle playback clock"
-            setOnClickListener { toggleClock() }
-        }
-        tools.addView(clockButton); tools.addView(debugButton)
-        layout.addView(tools,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.END))
         clock = TextView(this).apply {
-            setTextColor(Color.WHITE); setBackgroundColor(0xB0101418.toInt())
-            textSize = 13f
+            setTextColor(Color.WHITE)
+            textSize = 26f
             // Use the system Droid Sans Mono when available, without bundling a font.
             // OEMs may omit or replace the file; retain Android's monospace fallback.
             typeface = runCatching {
                 android.graphics.Typeface.createFromFile("/system/fonts/DroidSansMono.ttf")
             }.getOrElse { android.graphics.Typeface.MONOSPACE }
-            gravity = Gravity.END; setPadding(dp(8),dp(5),dp(8),dp(5))
+            gravity = Gravity.END
             visibility = if (showClock) android.view.View.VISIBLE else android.view.View.GONE
             isClickable = false; isFocusable = false
         }
-        layout.addView(clock,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.END).apply { topMargin = dp(52); marginEnd = dp(8) })
-        view.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
-            clockButton.visibility = visibility
-        })
+        layout.addView(clock,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.END).apply { topMargin = dp(16); marginEnd = dp(20) })
         setContentView(layout)
         if (showClock) updateClock()
         view.requestFocus()
         enterImmersiveMode()
     }
     private fun dp(n: Int) = (n * resources.displayMetrics.density + .5f).toInt()
-    private fun toggleClock() {
-        showClock = !showClock
-        playbackPrefs.edit().putBoolean("showClock",showClock).apply()
-        clockButton.text = if (showClock) "Clock ON" else "Clock OFF"
-        clock.visibility = if (showClock) android.view.View.VISIBLE else android.view.View.GONE
-        if (showClock) updateClock()
-    }
     private fun updateClock() {
         if (!::clock.isInitialized) return
         val now = System.currentTimeMillis()
@@ -176,14 +151,7 @@ class PlayerActivity: Activity() {
             val days = java.time.temporal.ChronoUnit.DAYS.between(Instant.ofEpochMilli(now).atZone(zone).toLocalDate(),Instant.ofEpochMilli(it).atZone(zone).toLocalDate())
             timeFormat.format(Date(it)) + if (days > 0) " (+${days}d)" else ""
         } ?: "--:--"
-        val state = when {
-            p == null || p.playbackState == Player.STATE_IDLE -> ""
-            p.playbackState == Player.STATE_ENDED -> " · ended"
-            !p.playWhenReady -> " · paused"
-            p.playbackState == Player.STATE_BUFFERING -> " · buffering"
-            else -> ""
-        }
-        clock.text = "Now ${timeFormat.format(Date(now))}\nLeft $durationText\nEnd $finishText$state"
+        clock.text = "Now ${timeFormat.format(Date(now))}\nLeft $durationText\nEnd $finishText"
     }
     private fun enterImmersiveMode() {
         if (!::view.isInitialized || isFinishing) return
@@ -202,7 +170,6 @@ class PlayerActivity: Activity() {
         super.onConfigurationChanged(newConfig)
         enterImmersiveMode()
     }
-    private fun toggleDebug() { debug = !debug; diagnostics?.visible = debug; if (debug) player?.let { p -> diagnostics?.let { stats.text = it.text(p, name, reader?.status ?: "Idle") } }; stats.visibility = if(debug) android.view.View.VISIBLE else android.view.View.GONE }
     override fun onStart() {
         super.onStart(); val m = map ?: return
         played = false; completedSaved = false; lastSaved = resume; lastSavedAt = android.os.SystemClock.elapsedRealtime(); lastUploadAt = lastSavedAt
@@ -217,10 +184,6 @@ class PlayerActivity: Activity() {
         val item = MediaItem.fromUri(uri)
         p.setMediaSource(ProgressiveMediaSource.Factory(DataSource.Factory { VirtualDataSource(source, head) }).createMediaSource(item),resume)
         p.playWhenReady = playWhenReady; p.prepare(); handler.post(ticker)
-    }
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if(event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_MENU) { toggleDebug(); return true }
-        return super.dispatchKeyEvent(event)
     }
     private fun checkpoint(p: ExoPlayer, flush: Boolean) {
         val ended = p.playbackState == Player.STATE_ENDED

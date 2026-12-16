@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.10 — Playback overlay preferences
+
+- Add independent persistent DBG and Clock switches to the main chat menu (Playback overlays). Remove both in-player toggle buttons and the old MENU-key DBG shortcut.
+- Render the clock in white system Droid Sans Mono (with native monospace fallback) at 26sp, without a background or icons, with top/end margins. Retain the current time, remaining time and projected finish time, including midnight rollover.
+- Leave TV browser focus behavior unchanged pending a reproduction video. No changes to streaming, Media3 configuration, history, network recovery, signing or updater. Android UI validation pending.
+
+## 0.1.9 — TV browser focus
+
+- Identify the open chat by its Telegram chat ID and mark it independently of D-pad focus in the two-pane browser.
+- Focus the topics or files panel on navigation, including after the first asynchronous scan; restore the selected chat/topic on Back and retain the primary selection during list refresh.
+- Keep touch navigation and playback, streaming, history sync and updater unchanged. Android TV focus behavior requires device validation.
+
 ## 0.1.8 — Playback clock and TDLib network recovery
 
 - Add an optional persistent playback clock with local time, remaining wall-clock playback time and projected finish time, accounting for playback speed, seeks, unknown duration and midnight rollover. Toggle it independently of DBG while the player controls are visible. Use system Droid Sans Mono for the clock, with a native monospace fallback and no bundled font.

@@ -26,3 +26,7 @@ Android SDK Build Tools are not available here. Real APK signing, Android compil
 0.1.7: PASS all 16 standalone core checks (including progress calculation for unseen entries, unknown durations, completion, rewinds, out-of-range positions and 64-bit limits). Android compilation and runtime checks of the new UI and immersive behavior remain pending.
 
 0.1.8: PASS 18 standalone core checks. New checks cover remaining playback time at normal/variable speed, invalid/unknown duration, clamping seeks, midnight crossing and overflow. Android connectivity callbacks, SetNetworkType, catalog timeout/retry behavior, overlay controls and physical resume/Doze testing are not executed in this environment.
+
+0.1.9: PASS all 18 standalone core checks. MainActivity focus and active-row behavior reviewed statically; Android compilation and remote/touch UI validation pending.
+
+0.1.10: PASS all 18 standalone core checks, including playback clock calculations. Overlay preferences, rendering, and removal of player toggle buttons reviewed statically. Android build and device UI testing pending. TV browser focus left unchanged.

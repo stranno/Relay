@@ -57,6 +57,8 @@ class MainActivity : Activity() {
     private var query = ""
     private var entries = listOf<MediaEntry>()
     private var listView: ListView? = null
+    private var sideListView: ListView? = null
+    private var focusContentOnNextRender = false
     private var savedPosition = 0
     private var active = false
     private var historyPrefs: SharedPreferences? = null
@@ -126,7 +128,7 @@ class MainActivity : Activity() {
         status = text("",13f,muted); root.addView(status,LinearLayout.LayoutParams(-1,dp(48)))
         setContentView(root)
     }
-    private fun clear(header: String, message: String = "") { if(screen != "files") { stopWatchingHistory(); progressByKey = emptyMap() }; title.text = header; status.text = message; menu.removeAllViews(); body.removeAllViews(); listView = null }
+    private fun clear(header: String, message: String = "") { if(screen != "files") { stopWatchingHistory(); progressByKey = emptyMap() }; title.text = header; status.text = message; menu.removeAllViews(); body.removeAllViews(); listView = null; sideListView = null }
     private fun action(label: String, run: () -> Unit) { menu.addView(button(label,run)) }
     private fun start(id: Int, hash: String) {
         try { prefs.edit().putInt("apiId",id).putString("apiHash",hash).apply(); Telegram.start(this,id,hash); renderAuth() }
@@ -243,7 +245,7 @@ class MainActivity : Activity() {
             else -> body.addView(text("${state?.javaClass?.simpleName ?: "Starting TDLib"}\n${Telegram.authError ?: ""}",16f,muted))
         }
     }
-    private data class Row(val top: String,val bottom: String = "",val progress: (() -> HistoryRecord?)? = null,val run: () -> Unit)
+    private data class Row(val top: String,val bottom: String = "",val progress: (() -> HistoryRecord?)? = null,val current: Boolean = false,val run: () -> Unit)
     private fun rowAdapter(items: List<Row>) = object : BaseAdapter() {
         override fun getCount() = items.size
         override fun getItem(position: Int) = items[position]
@@ -270,7 +272,11 @@ class MainActivity : Activity() {
                 percent == null -> "Position ${formatPosition(record.position)} · duration unknown"
                 else -> "$percent% · ${formatPosition(record.position)} / ${formatPosition(record.duration)}"
             }
-            (row.getChildAt(0) as TextView).text = item.top
+            // An opened chat is independent of the transient D-pad selector.
+            (row.getChildAt(0) as TextView).apply {
+                text = if(item.current) "> ${item.top}" else item.top
+                setTextColor(if(item.current) green else Color.WHITE)
+            }
             (row.getChildAt(1) as TextView).apply {
                 text = listOf(item.bottom,label).filter { it.isNotEmpty() }.joinToString(" · ")
                 visibility = if(text.isEmpty()) View.GONE else View.VISIBLE
@@ -287,21 +293,46 @@ class MainActivity : Activity() {
         val seconds = ms.coerceAtLeast(0L) / 1000
         return String.format(Locale.ROOT,"%d:%02d:%02d",seconds/3600,seconds/60%60,seconds%60)
     }
-    private fun rows(target: LinearLayout, items: List<Row>, primary: Boolean = true) {
-        val lv = ListView(this).apply { dividerHeight = dp(1); isFocusable = true; setItemsCanFocus(false); setSelector(android.graphics.drawable.ColorDrawable(Color.rgb(38,65,75))) }
+    private fun rows(target: LinearLayout, items: List<Row>, primary: Boolean = true, selection: Int? = null): ListView {
+        val lv = ListView(this).apply { id = View.generateViewId(); dividerHeight = dp(1); isFocusable = true; setItemsCanFocus(false); setSelector(android.graphics.drawable.ColorDrawable(Color.rgb(38,65,75))) }
         lv.adapter = rowAdapter(items)
-        lv.setOnItemClickListener { _,_,index,_ -> if(primary) savedPosition = lv.firstVisiblePosition; items[index].run() }
-        target.addView(lv,LinearLayout.LayoutParams(-1,0,1f)); if(primary) { listView = lv; lv.setSelection(savedPosition.coerceAtMost((items.size-1).coerceAtLeast(0))) }
+        lv.setOnItemClickListener { _,_,index,_ -> if(primary) savedPosition = if(lv.isInTouchMode) lv.firstVisiblePosition else index; items[index].run() }
+        target.addView(lv,LinearLayout.LayoutParams(-1,0,1f))
+        if(primary) listView = lv else sideListView = lv
+        if(items.isNotEmpty()) lv.setSelection((selection ?: if(primary) savedPosition else 0).coerceIn(0,items.lastIndex))
+        return lv
     }
     private fun wide() = resources.configuration.screenWidthDp >= 720
-    private fun splitBody(right: List<Row>) {
-        if (!wide()) { rows(body,right); return }
+    private fun focusContent(lv: ListView) {
+        // Never steal touch focus; wait until the primary panel has content.
+        if(lv.count == 0) return
+        focusContentOnNextRender = false
+        if(!lv.isInTouchMode) lv.requestFocus()
+    }
+    private fun rememberPrimarySelection() {
+        if(focusContentOnNextRender) return
+        listView?.let { lv ->
+            savedPosition = lv.selectedItemPosition.takeIf { it >= 0 } ?: lv.firstVisiblePosition
+            if(lv.hasFocus()) focusContentOnNextRender = true
+        }
+    }
+    private fun splitBody(right: List<Row>, sideFocus: Int? = null) {
+        if (!wide()) {
+            val primary = rows(body,right)
+            if(focusContentOnNextRender) focusContent(primary)
+            return
+        }
         val layout = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         body.addView(layout,LinearLayout.LayoutParams(-1,0,1f))
         val side = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(text("# CHATS",14f,green)) }
-        val main = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(text("# FILES / TOPICS",14f,green)) }
+        val main = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(text(if(screen == "topics") "# TOPICS" else "# FILES",14f,green)) }
         layout.addView(side,LinearLayout.LayoutParams(0,-1,1f)); layout.addView(main,LinearLayout.LayoutParams(0,-1,2f))
-        rows(side,chats.map { c -> Row(c.title) { openChat(c) } },false); rows(main,right)
+        val activeChatIndex = chats.indexOfFirst { it.id == chat?.id }.coerceAtLeast(0)
+        val sidebar = rows(side,chats.map { c -> Row(c.title,current = c.id == chat?.id) { openChat(c) } },false,sideFocus ?: activeChatIndex)
+        val primary = rows(main,right)
+        if(right.isNotEmpty() && chats.isNotEmpty()) { sidebar.nextFocusRightId = primary.id; primary.nextFocusLeftId = sidebar.id }
+        if(focusContentOnNextRender && right.isNotEmpty()) focusContent(primary)
+        else if(sideFocus != null && !sidebar.isInTouchMode && sidebar.count > 0) sidebar.requestFocus()
     }
     private fun <T> task(work: () -> T, done: (T) -> Unit) {
         if (busy) return; busy = true; val current = token; status.text = "[TDLib] Loading…"
@@ -324,17 +355,29 @@ class MainActivity : Activity() {
             }
         }
     }
+    private fun playbackOverlays() {
+        val settings = getSharedPreferences("playback",Context.MODE_PRIVATE)
+        val keys = arrayOf("showDebug", "showClock")
+        val checked = BooleanArray(keys.size) { settings.getBoolean(keys[it], false) }
+        AlertDialog.Builder(this).setTitle("Playback overlays")
+            .setMultiChoiceItems(arrayOf("Diagnostics (DBG)", "Clock"), checked) { _, index, enabled ->
+                settings.edit().putBoolean(keys[index], enabled).apply()
+            }
+            .setPositiveButton("Close",null).show()
+    }
     private fun showChats(refresh: Boolean = false) {
         screen = "chats"; clear("RELAY / chats", "${chats.size} chats · Main list")
         action("Refresh") { showChats(true) }; action("More chats") { chatLimit += 100; showChats(true) }
-        action("History") { historyMenu() }; action("Updates") { updater.menu() }
+        action("History") { historyMenu() }; action("Playback overlays") { playbackOverlays() }; action("Updates") { updater.menu() }
         action("Reconnect") { Telegram.reconnect(); if (!busy) showChats(true) else status.text = "[TDLib] Reconnecting…" }
         action("Logout") { AlertDialog.Builder(this).setMessage("Log out of this Telegram session?").setNegativeButton("Cancel",null).setPositiveButton("Logout") { _,_ -> Telegram.authorize(TdApi.LogOut()) }.show() }
-        rows(body,chats.map { c -> Row(c.title) { openChat(c) } })
+        val activeIndex = chats.indexOfFirst { it.id == chat?.id }.takeIf { it >= 0 }
+        val primary = rows(body,chats.map { c -> Row(c.title) { openChat(c) } },selection = activeIndex)
+        if(focusContentOnNextRender) focusContent(primary)
         if(refresh) task({ Telegram.chats(chatLimit) }) { chats = it; showChats() }
     }
     private fun openChat(c: TdApi.Chat) {
-        if (busy) return; token++; chat = c; topic = null; savedPosition = 0; topics = emptyList()
+        if (busy) return; token++; chat = c; topic = null; savedPosition = 0; topics = emptyList(); focusContentOnNextRender = true
         if(c.type is TdApi.ChatTypeSupergroup) {
             // isForum lives on Supergroup, not ChatTypeSupergroup.
             screen = "topics"; clear("# ${c.title}"); action("Back") { onBackPressed() }
@@ -347,10 +390,11 @@ class MainActivity : Activity() {
     }
     private fun showTopics() {
         screen = "topics"; clear("# ${chat?.title} / topics", "${topics.size} topics (first page)"); action("Back") { onBackPressed() }
-        splitBody(topics.map { t -> Row(t.name) { openFiles(t) } })
+        savedPosition = topics.indexOfFirst { it.id == topic?.id }.coerceAtLeast(0)
+        splitBody(topics.map { t -> Row(t.name,current = t.id == topic?.id) { openFiles(t) } })
     }
     private fun openFiles(t: Telegram.Topic?) {
-        token++; topic = t; screen = "files"; files.clear(); from = 0; exhausted = false; query = ""; savedPosition = 0; entries = emptyList(); showFiles(); scan()
+        token++; topic = t; screen = "files"; files.clear(); from = 0; exhausted = false; query = ""; savedPosition = 0; entries = emptyList(); focusContentOnNextRender = true; showFiles(); scan()
     }
     private fun scan() {
         val c = chat ?: return; val t = topic; if(exhausted) return
@@ -372,15 +416,17 @@ class MainActivity : Activity() {
         }) { (out,next,end) -> out.forEach { files[it.scope to it.id] = it }; from = next; exhausted = end; entries = Catalog.group(files.values); showFiles() }
     }
     private fun showFiles() {
+        val sideFocus = if(!focusContentOnNextRender) sideListView?.takeIf { it.hasFocus() }?.selectedItemPosition?.takeIf { it >= 0 } else null
+        if(screen == "files") rememberPrimarySelection()
         screen = "files"; val visible = entries.filter { it.name.contains(query,true) }; clear("# ${chat?.title}${topic?.let { " / ${it.name}" } ?: ""}", "${visible.size} entries · ${if(exhausted) "History exhausted" else "Partial index"}")
-        action("Back") { onBackPressed() }; action("Search") { prompt("Filter loaded names") { query = it; savedPosition = 0; showFiles() } }; action("Clear filter") { query = ""; showFiles() }
+        action("Back") { onBackPressed() }; action("Search") { prompt("Filter loaded names") { query = it; savedPosition = 0; focusContentOnNextRender = true; showFiles() } }; action("Clear filter") { query = ""; showFiles() }
         if(!exhausted) action("Scan older") { scan() }
         watchHistory(); progressByKey = HistorySync.entries(this).associateBy { it.key }
         splitBody(visible.map { e ->
             val key = mediaHistoryKey(e)
             Row(e.name, e.issue ?: "${String.format(Locale.ROOT,"%.2f",e.size / 1e9)} GB · ${e.files.size} file(s)${if(e.multipart) " · RAW (unverified)" else ""}",
                 progress = if (e.issue == null && key != null) ({ progressByKey[key] }) else null) { choose(e) }
-        })
+        },sideFocus)
     }
     private fun mediaHistoryKey(e: MediaEntry) = historyKey(chat?.id ?: 0L,e.files.map { it.messageId },e.files.map { it.size })
     private fun choose(e: MediaEntry) {
@@ -422,7 +468,7 @@ class MainActivity : Activity() {
     }
     @Deprecated("Legacy API intentionally supported on Android TV") override fun onBackPressed() {
         if(busy) { status.text = "Loading; wait for current request"; return }
-        token++; savedPosition = 0
+        token++; savedPosition = 0; focusContentOnNextRender = true
         when(screen) { "files" -> if(topics.isNotEmpty()) showTopics() else showChats(); "topics" -> showChats(); else -> super.onBackPressed() }
     }
     @Deprecated("Activity result for the Android installation permission")
