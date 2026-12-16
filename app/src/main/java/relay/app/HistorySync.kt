@@ -64,6 +64,7 @@ object HistorySync {
         val r = HistoryRecord(key,name.take(512),position.coerceAtLeast(0),duration.coerceAtLeast(0),System.currentTimeMillis(),id,completed)
         prefs(c,a).edit().putString("own",encode(mergeHistory(old,listOf(r)),id)).putString("merged",encode(mergeHistory(merged,listOf(r)),id)).apply()
     }
+    fun isRunning() = running.get()
     fun request(context: Context) {
         val c = context.applicationContext
         if (!enabled(c) || !Telegram.isReady()) return

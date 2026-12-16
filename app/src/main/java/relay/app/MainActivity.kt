@@ -61,6 +61,7 @@ class MainActivity : Activity() {
     private var focusContentOnNextRender = false
     private var savedPosition = 0
     private var active = false
+    private var exiting = false
     private var historyPrefs: SharedPreferences? = null
     private var progressByKey = emptyMap<String,HistoryRecord>()
     private val historyListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
@@ -91,7 +92,7 @@ class MainActivity : Activity() {
     private var qrRequested = false
     private var switchToPhone = false
     private var phonePreferred = false
-    private val authListener: () -> Unit = { runOnUiThread { if (!isFinishing && !isDestroyed) renderAuth() } }
+    private val authListener: () -> Unit = { runOnUiThread { if (!exiting && !isFinishing && !isDestroyed) renderAuth() } }
     private val prefs by lazy { getSharedPreferences("session", Context.MODE_PRIVATE) }
     private fun dp(n: Int) = (n * resources.displayMetrics.density + .5f).toInt()
     private fun text(s: String, size: Float = 16f, color: Int = Color.WHITE) = TextView(this).apply {
@@ -200,6 +201,10 @@ class MainActivity : Activity() {
     }
     private fun renderAuth() {
         val state = Telegram.auth
+        if (Telegram.closedForExit && Telegram.hasClient()) {
+            screen = "auth"; clear("RELAY / closing previous session", "Waiting for TDLib to close…")
+            return
+        }
         if (state !is TdApi.AuthorizationStateWaitPhoneNumber) qrRequested = false
         if (state is TdApi.AuthorizationStateReady) {
             switchToPhone = false
@@ -213,7 +218,7 @@ class MainActivity : Activity() {
         }
         when (state) {
             is TdApi.AuthorizationStateClosed -> {
-                if (switchToPhone) { switchToPhone = false; connectSavedOrBuiltIn(); return }
+                if (switchToPhone || Telegram.closedForExit) { switchToPhone = false; connectSavedOrBuiltIn(); return }
                 body.addView(button("Reconnect") { connectSavedOrBuiltIn() })
                 body.addView(button("Change credentials") { credentials() })
             }
@@ -357,7 +362,7 @@ class MainActivity : Activity() {
                 }
             }
             runOnUiThread {
-                if (isDestroyed || isFinishing) return@runOnUiThread
+                if (exiting || isDestroyed || isFinishing) return@runOnUiThread
                 busy = false
                 if (current != token) return@runOnUiThread
                 result.onSuccess(done).onFailure { status.text = "[ERROR] ${it.message} · ${Telegram.connectionLabel()}" }
@@ -366,10 +371,12 @@ class MainActivity : Activity() {
     }
     private fun playbackOverlays() {
         val settings = getSharedPreferences("playback",Context.MODE_PRIVATE)
-        val keys = arrayOf("showDebug", "showClock")
-        val checked = BooleanArray(keys.size) { settings.getBoolean(keys[it], false) }
+        val pip = PlayerActivity.supportsPip(this)
+        val keys = if (pip) arrayOf("showDebug", "showClock", "autoPip") else arrayOf("showDebug", "showClock")
+        val labels = if (pip) arrayOf("Diagnostics (DBG)", "Clock", "Picture-in-picture on Home") else arrayOf("Diagnostics (DBG)", "Clock")
+        val checked = BooleanArray(keys.size) { settings.getBoolean(keys[it], keys[it] == "autoPip") }
         AlertDialog.Builder(this).setTitle("Playback overlays")
-            .setMultiChoiceItems(arrayOf("Diagnostics (DBG)", "Clock"), checked) { _, index, enabled ->
+            .setMultiChoiceItems(labels, checked) { _, index, enabled ->
                 settings.edit().putBoolean(keys[index], enabled).apply()
             }
             .setPositiveButton("Close",null).show()
@@ -448,7 +455,7 @@ class MainActivity : Activity() {
             val current = token
             if(HistorySync.enabled(this)) status.text = "Checking shared progress…"
             HistorySync.beforePlayback(this) {
-                if(!isFinishing && !isDestroyed && token == current) startActivity(intent)
+                if(!exiting && !isFinishing && !isDestroyed && token == current) { PlayerActivity.closeExisting(); startActivity(intent) }
             }
         }
         if(e.multipart) AlertDialog.Builder(this).setTitle(e.name).setMessage("${e.files.size} contiguous numbered parts found. A missing final volume cannot be detected from names alone. Play these parts?").setNegativeButton("Cancel",null).setPositiveButton("Play") { _,_ -> play() }.show() else play()
@@ -469,17 +476,48 @@ class MainActivity : Activity() {
             .show()
     }
     override fun onResume() {
-        super.onResume(); active = true; Telegram.activityResumed()
+        super.onResume(); if (exiting) return; active = true; Telegram.activityResumed()
         watchHistory(); refreshFileProgress(); HistorySync.request(this)
     }
     override fun onPause() { Telegram.activityPaused(); active = false; stopWatchingHistory(); super.onPause() }
     override fun onConfigurationChanged(newConfig: Configuration) {
-        super.onConfigurationChanged(newConfig); if(busy) return; when(screen) { "files" -> showFiles(); "topics" -> showTopics(); "chats" -> showChats(); "auth" -> if (Telegram.auth is TdApi.AuthorizationStateWaitOtherDeviceConfirmation) renderAuth() }
+        super.onConfigurationChanged(newConfig); if(exiting || busy) return; when(screen) { "files" -> showFiles(); "topics" -> showTopics(); "chats" -> showChats(); "auth" -> if (Telegram.auth is TdApi.AuthorizationStateWaitOtherDeviceConfirmation) renderAuth() }
     }
     @Deprecated("Legacy API intentionally supported on Android TV") override fun onBackPressed() {
+        if (exiting) return
+        if (screen == "chats" || screen == "auth") { exitApp(); return }
         if(busy) { status.text = "Loading; wait for current request"; return }
         token++; savedPosition = 0; focusContentOnNextRender = true
         when(screen) { "files" -> if(topics.isNotEmpty()) showTopics() else showChats(); "topics" -> showChats(); else -> super.onBackPressed() }
+    }
+    private fun exitApp() {
+        if (exiting) return
+        exiting = true; active = false; token++; stopWatchingHistory()
+        Telegram.remove(authListener); worker.shutdownNow(); updater.close()
+        PlayerActivity.closeExisting()
+        clear("RELAY / closing", "Saving history and closing Telegram…")
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        // Give the existing local-first sync a short opportunity to finish; never
+        // hold the user hostage to a slow connection. Pending records stay on disk.
+        HistorySync.request(this)
+        val syncDeadline = android.os.SystemClock.elapsedRealtime() + 2500
+        handler.post(object : Runnable {
+            override fun run() {
+                if (isDestroyed || isFinishing) return
+                if (HistorySync.isRunning() && android.os.SystemClock.elapsedRealtime() < syncDeadline) {
+                    handler.postDelayed(this,100); return
+                }
+                Telegram.closeForExit()
+                val closeDeadline = android.os.SystemClock.elapsedRealtime() + 5000
+                handler.post(object : Runnable {
+                    override fun run() {
+                        if (isDestroyed || isFinishing) return
+                        if (Telegram.hasClient() && android.os.SystemClock.elapsedRealtime() < closeDeadline) handler.postDelayed(this,100)
+                        else finishAndRemoveTask()
+                    }
+                })
+            }
+        })
     }
     @Deprecated("Activity result for the Android installation permission")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {

@@ -1,6 +1,13 @@
 package relay.app
 
 import android.app.Activity
+import android.app.ActivityManager
+import android.app.PictureInPictureParams
+import android.content.pm.PackageManager
+import android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
+import android.os.Build
+import android.util.Rational
+import android.view.View
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -29,6 +36,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.PlayerView
 import relay.core.Piece
+import relay.core.BufferPolicy
 import relay.core.PieceMap
 import relay.core.VirtualMedia
 import relay.core.remainingPlaybackMs
@@ -71,6 +79,25 @@ class PlayerActivity: Activity() {
     private lateinit var stats: TextView
     private lateinit var clock: TextView
     private var showClock = false
+    private var pipAvailable = false
+    private var autoPip = false
+    private var lastPipAuto: Boolean? = null
+    private var lastPipRatio: Rational? = null
+    private var leaving = false
+    companion object {
+        private var current = java.lang.ref.WeakReference<PlayerActivity>(null)
+        // Called on the main thread before a new video or explicit app exit.
+        fun closeExisting() {
+            current.get()?.let {
+                it.leaving = true
+                it.stopPlayback()
+                if (!it.isFinishing) it.finish()
+            }
+        }
+        fun supportsPip(context: Context): Boolean =
+            context.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) &&
+                (context.resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) != UI_MODE_TYPE_TELEVISION
+    }
     private val playbackPrefs by lazy { getSharedPreferences("playback",Context.MODE_PRIVATE) }
     private val handler = Handler(Looper.getMainLooper())
     private var resume = 0L
@@ -93,14 +120,17 @@ class PlayerActivity: Activity() {
                     if(android.os.SystemClock.elapsedRealtime()-lastSavedAt >= 30000) checkpoint(p,false)
                 } else if(p.playbackState == Player.STATE_ENDED && !completedSaved) checkpoint(p,true)
             }
-            if (showClock) updateClock()
-            if (debug) player?.let { p -> diagnostics?.let { stats.text = it.text(p, name, reader?.status ?: "Idle") } }
+            if (showClock && !isInPictureInPictureMode) updateClock()
+            if (debug && !isInPictureInPictureMode) player?.let { p -> diagnostics?.let { stats.text = it.text(p, name, reader?.status ?: "Idle") } }
             handler.postDelayed(this,1000)
         }
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (!Telegram.isReady()) { startActivity(android.content.Intent(this, MainActivity::class.java)); finish(); return }
+        current = java.lang.ref.WeakReference(this)
+        pipAvailable = supportsPip(this)
+        autoPip = pipAvailable && playbackPrefs.getBoolean("autoPip",true)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val ids = intent.getIntArrayExtra("ids"); val sizes = intent.getLongArrayExtra("sizes")
         if(ids == null || sizes == null || ids.isEmpty() || ids.size != sizes.size) { finish(); return }
@@ -154,13 +184,49 @@ class PlayerActivity: Activity() {
         clock.text = "Now ${timeFormat.format(Date(now))}\nLeft $durationText\nEnd $finishText"
     }
     private fun enterImmersiveMode() {
-        if (!::view.isInitialized || isFinishing) return
+        if (!::view.isInitialized || isFinishing || isInPictureInPictureMode) return
         WindowCompat.getInsetsController(window, window.decorView).apply {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             hide(WindowInsetsCompat.Type.systemBars())
         }
     }
-    override fun onResume() { super.onResume(); Telegram.activityResumed(); enterImmersiveMode() }
+    private fun pipWanted(): Boolean = autoPip && !leaving && !isFinishing &&
+        player?.let { it.playWhenReady && (it.playbackState == Player.STATE_READY || it.playbackState == Player.STATE_BUFFERING) } == true
+    private fun pipRatio(): Rational {
+        val v = player?.videoSize ?: return Rational(16,9)
+        val ratio = if (v.height > 0) v.width.toDouble() * v.pixelWidthHeightRatio / v.height else 0.0
+        return if (ratio.isFinite() && ratio > 0) Rational((ratio.coerceIn(1.0/2.39,2.39)*1000).toInt().coerceAtLeast(419),1000) else Rational(16,9)
+    }
+    private fun pipParams(automatic: Boolean): PictureInPictureParams = PictureInPictureParams.Builder().apply {
+        setAspectRatio(pipRatio())
+        if (Build.VERSION.SDK_INT >= 31) setAutoEnterEnabled(automatic)
+    }.build()
+    private fun updatePip() {
+        if (!pipAvailable || Build.VERSION.SDK_INT < 31) return
+        val wanted = pipWanted(); val ratio = pipRatio()
+        if (wanted == lastPipAuto && ratio == lastPipRatio) return
+        runCatching { setPictureInPictureParams(pipParams(wanted)); lastPipAuto = wanted; lastPipRatio = ratio }
+    }
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT < 31 && pipWanted() && !isInPictureInPictureMode) {
+            runCatching { enterPictureInPictureMode(pipParams(false)) }
+        }
+    }
+    override fun onPictureInPictureModeChanged(inPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(inPictureInPictureMode,newConfig)
+        if (!::view.isInitialized) return
+        if (inPictureInPictureMode) view.hideController()
+        view.useController = !inPictureInPictureMode
+        stats.visibility = if (debug && !inPictureInPictureMode) View.VISIBLE else View.GONE
+        clock.visibility = if (showClock && !inPictureInPictureMode) View.VISIBLE else View.GONE
+        diagnostics?.visible = debug && !inPictureInPictureMode
+        if (!inPictureInPictureMode) { enterImmersiveMode(); if (showClock) updateClock() }
+    }
+    @Deprecated("Legacy API intentionally supported on Android TV") override fun onBackPressed() {
+        leaving = true; updatePip(); finish()
+    }
+    override fun onResume() { super.onResume(); Telegram.activityResumed(); enterImmersiveMode(); updatePip() }
     override fun onPause() { Telegram.activityPaused(); super.onPause() }
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
@@ -172,18 +238,27 @@ class PlayerActivity: Activity() {
     }
     override fun onStart() {
         super.onStart(); val m = map ?: return
+        if (player != null || isFinishing) return
         played = false; completedSaved = false; lastSaved = resume; lastSavedAt = android.os.SystemClock.elapsedRealtime(); lastUploadAt = lastSavedAt
         val r = TdRangeReader(); reader = r; val source = VirtualMedia(m,r); media = source
-        val buffers = DefaultLoadControl.Builder().setBufferDurationsMs(3000,15000,1000,2000).setTargetBufferBytes(24*1024*1024).setPrioritizeTimeOverSizeThresholds(false).setBackBuffer(0,false).build()
+        val am = getSystemService(ActivityManager::class.java)
+        val info = ActivityManager.MemoryInfo()
+        am?.getMemoryInfo(info)
+        val policy = BufferPolicy.forDevice(am?.isLowRamDevice != false,info.totalMem)
+        val buffers = DefaultLoadControl.Builder().setBufferDurationsMs(policy.minMs,policy.maxMs,policy.startMs,policy.rebufferMs)
+            .setTargetBufferBytes(policy.targetBytes).setPrioritizeTimeOverSizeThresholds(false).setBackBuffer(0,false).build()
         val p = ExoPlayer.Builder(this).setLoadControl(buffers).build(); player = p; view.player = p
         val head = ReadHead()
-        val d = PlaybackDiagnostics(this, m, head); diagnostics = d; d.visible = debug
+        val d = PlaybackDiagnostics(this, m, head); diagnostics = d; d.visible = debug && !isInPictureInPictureMode
         p.addAnalyticsListener(d); p.addListener(d)
+        p.addListener(object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) { updatePip() }
+        })
         p.addListener(object:Player.Listener { override fun onPlayerError(error:PlaybackException) { android.app.AlertDialog.Builder(this@PlayerActivity).setTitle("Playback error").setMessage(error.message + "\n" + (error.cause?.message ?: "")).setPositiveButton("Close") { _,_ -> finish() }.show() } })
         val uri = Uri.Builder().scheme("relay").authority("stream").appendPath(name).build()
         val item = MediaItem.fromUri(uri)
         p.setMediaSource(ProgressiveMediaSource.Factory(DataSource.Factory { VirtualDataSource(source, head) }).createMediaSource(item),resume)
-        p.playWhenReady = playWhenReady; p.prepare(); handler.post(ticker)
+        p.playWhenReady = playWhenReady; p.prepare(); updatePip(); handler.post(ticker)
     }
     private fun checkpoint(p: ExoPlayer, flush: Boolean) {
         val ended = p.playbackState == Player.STATE_ENDED
@@ -197,7 +272,7 @@ class PlayerActivity: Activity() {
         }
         if(flush || now-lastUploadAt >= 120000) { lastUploadAt = now; HistorySync.request(this) }
     }
-    override fun onStop() {
+    private fun stopPlayback() {
         handler.removeCallbacks(ticker)
         diagnostics?.close(); diagnostics = null
         player?.let { p -> checkpoint(p,true); resume = if(p.playbackState == Player.STATE_ENDED) 0 else p.currentPosition.coerceAtLeast(0); playWhenReady = p.playWhenReady
@@ -206,6 +281,15 @@ class PlayerActivity: Activity() {
             // Interrupt an in-flight read before waiting for player release.
             reader?.cancel(); p.release()
         }; player = null; media?.close(); media = null; reader = null
+        updatePip()
+    }
+    override fun onStop() {
+        stopPlayback()
         super.onStop()
+    }
+    override fun onDestroy() {
+        stopPlayback()
+        if (current.get() === this) current.clear()
+        super.onDestroy()
     }
 }

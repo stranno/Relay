@@ -32,3 +32,5 @@ Android SDK Build Tools are not available here. Real APK signing, Android compil
 0.1.10: PASS all 18 standalone core checks, including playback clock calculations. Overlay preferences, rendering, and removal of player toggle buttons reviewed statically. Android build and device UI testing pending. TV browser focus left unchanged.
 
 0.1.11: PASS all 18 standalone core checks. Adjacent two-pane hierarchy, active topic selection, busy guard and 19.5sp clock reviewed statically. Android build and device focus/touch behavior remain unverified.
+
+0.1.12: PASS all 19 standalone core checks, including low-RAM/2 GiB buffer policy selection and normal-memory target. Android build, native PiP, graceful TDLib exit, synchronization and device RAM behavior are not tested here.

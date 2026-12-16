@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.12 — Adaptive buffering, explicit exit and mobile PiP
+
+- Increase Media3 buffering to 6–30 seconds (1 second startup, 3 seconds after rebuffering). Target 48 MiB of sample data on normal devices and preserve 24 MiB on low-RAM devices or devices with at most 2 GiB. Keep byte-target prioritization, the 16 MiB TDLib request window and zero back buffer.
+- Back at the browser root releases playback, allows a bounded history-sync opportunity, closes TDLib without logging out, unregisters connectivity callbacks and removes the task. Home/app switching keeps the session alive; Android can cache an inactive process.
+- Add optional automatic native PiP on supported non-TV devices (enabled by default, configurable from Playback overlays); hide overlays/controls in PiP and retain playback history. Use Android 12 auto-enter or the legacy callback on Android 8–11.
+- No changes to the multipart range reader, history JSON, signing or updater. Android build and device validation pending.
 ## 0.1.11 — Adjacent browser panels and smaller clock
 
 - Show chats and topics, then topics and files, in the existing two-pane layout. Retain chats and files for non-forum chats and the single-column layout on narrow screens. Mark the active topic independently of D-pad focus; selecting another topic opens it directly, while selecting the current topic preserves the loaded index. Back restores the preceding level.

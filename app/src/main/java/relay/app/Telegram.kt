@@ -23,11 +23,26 @@ import android.util.Base64
 /** Own account, private app files, no proprietary credentials or third-party services. */
 object Telegram {
     @Volatile private var native: Client? = null
-    fun isReady() = native != null && auth is TdApi.AuthorizationStateReady
+    @Volatile var closedForExit = false; private set
+    fun hasClient() = native != null
+    fun isReady() = native != null && !closedForExit && auth is TdApi.AuthorizationStateReady
+    @Synchronized fun closeForExit() {
+        closedForExit = true
+        networkHandler.removeCallbacks(networkChanged)
+        networkCallback?.let { callback -> runCatching { connectivity?.unregisterNetworkCallback(callback) } }
+        networkCallback = null; networkCallbackRegistered = false
+        lastNetwork = null; lastNetworkClient = null; lastPausedAt = -1L
+        runCatching {
+            native?.send(TdApi.Close()) { result ->
+                if (result is TdApi.Error) android.util.Log.w("RelayNetwork", "Close failed: ${result.code}")
+            }
+        }.onFailure { android.util.Log.w("RelayNetwork", "Close request failed", it) }
+    }
     @Volatile var connectionState: TdApi.ConnectionState? = null; private set
     private val networkHandler by lazy { Handler(Looper.getMainLooper()) }
     private var connectivity: ConnectivityManager? = null
     private var networkCallbackRegistered = false
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private data class NetworkSnapshot(val network: Network?, val transport: String, val validated: Boolean)
     private var lastNetwork: NetworkSnapshot? = null
     private var lastNetworkClient: Client? = null
@@ -44,11 +59,13 @@ object Telegram {
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return
         connectivity = cm
         try {
-            cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+            val callback = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) = scheduleNetworkRefresh()
                 override fun onLost(network: Network) = scheduleNetworkRefresh()
                 override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = scheduleNetworkRefresh()
-            }, networkHandler)
+            }
+            cm.registerDefaultNetworkCallback(callback, networkHandler)
+            networkCallback = callback
             networkCallbackRegistered = true
         } catch (_: Exception) { /* Foreground refresh remains available. */ }
     }
@@ -120,6 +137,7 @@ object Telegram {
     private fun notifyAuth() { listeners.forEach { it() } }
     @Synchronized fun start(context: Context, id: Int, hash: String) {
         if (native != null) return
+        closedForExit = false
         require(id > 0 && hash.matches(Regex("[0-9a-fA-F]{32}")))
         val app = context.applicationContext
         val prefs = app.getSharedPreferences("session", Context.MODE_PRIVATE)

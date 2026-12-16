@@ -136,5 +136,15 @@ fun main() {
         check(projectedEndMs(now,null) == null)
         check(projectedEndMs(Long.MAX_VALUE,1) == null)
     }
+    test("buffer policy protects low-RAM and small-memory devices") {
+        val gib = 1024L * 1024 * 1024
+        val low = BufferPolicy.forDevice(false,gib)
+        check(low.targetBytes == 24*1024*1024 && low.minMs == 6000 && low.maxMs == 30000)
+        check(low.startMs == 1000 && low.rebufferMs == 3000)
+        check(BufferPolicy.forDevice(false,2*gib) == low)
+        check(BufferPolicy.forDevice(true,8*gib) == low)
+        check(BufferPolicy.forDevice(false,0) == low)
+        check(BufferPolicy.forDevice(false,4*gib).targetBytes == 48*1024*1024)
+    }
     println("$passed checks passed")
 }
