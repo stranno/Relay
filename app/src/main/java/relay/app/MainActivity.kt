@@ -4,6 +4,8 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.view.WindowManager
 import android.content.SharedPreferences
 import android.content.res.ColorStateList
 import android.content.res.Configuration
@@ -149,8 +151,8 @@ class MainActivity : Activity() {
     private fun generalSettings() {
         if(Telegram.accountId == 0L) { status.text = "Waiting for account information"; return }
         AlertDialog.Builder(this).setTitle("General settings")
-            .setItems(arrayOf("Manage pinned chats", "Manage hidden chats")) { _,index ->
-                if(index == 0) manageChats(true) else manageChats(false)
+            .setItems(arrayOf("Manage pinned chats", "Manage hidden chats", "Privacy and account security")) { _,index ->
+                when(index) { 0 -> manageChats(true); 1 -> manageChats(false); 2 -> privacyDialog() }
             }.setPositiveButton("Close",null).show()
     }
     private fun manageChatsMenu() {
@@ -260,11 +262,42 @@ class MainActivity : Activity() {
         Telegram.observe(authListener)
         connectSavedOrBuiltIn()
     }
+    private val privacyNotice = "Relay is an independent, experimental client using the Telegram API via TDLib, not affiliated with Telegram. Login links a full Telegram cloud session, not a read-only permission. Relay lists chats, retrieves chat messages to identify media and downloads selected files. TDLib may cache other account information. Optional history sync writes playback metadata to Saved Messages (not end-to-end encrypted); it is off by default on new installations. Existing sync choices are preserved. No independent security audit has been completed. A secondary account is recommended. Use only content you are authorized to access and follow Telegram's API terms. Revoke this session in Telegram Settings > Devices. Never share login QR codes, codes or passwords."
+    private fun openInformation(url: String) {
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url))) }
+            .onFailure { AlertDialog.Builder(this).setTitle("Open on another device").setMessage(url).setPositiveButton("OK",null).show() }
+    }
+    private fun privacyDialog() {
+        AlertDialog.Builder(this).setTitle("Privacy and account security").setMessage(privacyNotice)
+            .setNeutralButton("Privacy policy") { _,_ -> openInformation("https://github.com/stranno/Relay/blob/main/PRIVACY.md") }
+            .setNegativeButton("API terms") { _,_ -> openInformation("https://core.telegram.org/api/terms") }
+            .setPositiveButton("Close",null).show()
+    }
+    private fun showPrivacyNotice() {
+        screen = "auth"; clear("RELAY / before login","Review before connecting to Telegram")
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        content.addView(text(privacyNotice,16f,muted))
+        content.addView(button("Privacy and API terms") { privacyDialog() })
+        content.addView(button("Continue to Telegram") {
+            if (prefs.edit().putBoolean("privacyNoticeV1",true).commit()) connectSavedOrBuiltIn()
+            else status.text = "Could not save your choice; please retry"
+        })
+        content.addView(button("Exit") { exitApp() })
+        body.addView(ScrollView(this).apply { addView(content); isFillViewport = true },LinearLayout.LayoutParams(-1,-1))
+    }
+    private fun protectionUnavailable() {
+        screen = "auth"; clear("RELAY / session protection","Unable to unlock the protected session. No data has been erased.")
+        body.addView(text("Unlock the device if needed, then retry or restart Relay. If the problem persists, revoke Relay's session using Telegram Settings > Devices before clearing Relay's app data in Android settings. Clearing data removes local history, preferences and cache and requires login again.",16f,muted))
+        body.addView(button("Retry") { connectSavedOrBuiltIn() })
+        body.addView(button("Exit") { exitApp() })
+    }
     private fun connectSavedOrBuiltIn() {
-        val id = prefs.getInt("apiId",0); val hash = prefs.getString("apiHash", "").orEmpty()
-        if (id > 0 && hash.isNotBlank()) start(id,hash)
+        if (!prefs.getBoolean("privacyNoticeV1",false)) { showPrivacyNotice(); return }
+        if (Telegram.hasClient()) { renderAuth(); return }
+        val saved = try { SessionSecrets.credentials(this) } catch (_: SessionSecrets.Unavailable) { protectionUnavailable(); return }
+        if (saved != null) start(saved.id,saved.hash)
         else if (BuildConfig.TELEGRAM_API_ID > 0 && BuildConfig.TELEGRAM_API_HASH.isNotBlank())
-            start(BuildConfig.TELEGRAM_API_ID,BuildConfig.TELEGRAM_API_HASH)
+            start(BuildConfig.TELEGRAM_API_ID,BuildConfig.TELEGRAM_API_HASH,remember = true)
         else credentials()
     }
     private fun makeShell() {
@@ -278,24 +311,39 @@ class MainActivity : Activity() {
     }
     private fun clear(header: String, message: String = "") { if(screen != "files") { stopWatchingHistory(); progressByKey = emptyMap() }; title.text = header; status.text = message; menu.removeAllViews(); body.removeAllViews(); listView = null; sideListView = null }
     private fun action(label: String, run: () -> Unit) { menu.addView(button(label,run)) }
-    private fun start(id: Int, hash: String) {
-        try { prefs.edit().putInt("apiId",id).putString("apiHash",hash).apply(); Telegram.start(this,id,hash); renderAuth() }
-        catch (e: Exception) { clear("RELAY / startup",e.message.orEmpty()); action("Credentials") { credentials() } }
+    private fun start(id: Int, hash: String, remember: Boolean = false) {
+        try {
+            if (remember) SessionSecrets.saveCredentials(this,id,hash)
+            Telegram.start(this,id,hash); renderAuth()
+        }
+        catch (_: SessionSecrets.Unavailable) { protectionUnavailable() }
+        catch (e: Exception) { clear("RELAY / startup",e.message.orEmpty()); action("Retry") { connectSavedOrBuiltIn() } }
         catch (e: LinkageError) { clear("RELAY / native library error",e.message.orEmpty()) }
     }
     private fun credentials() {
-        clear("RELAY / Telegram API", "Credentials are stored only in this app's private data.")
+        clear("RELAY / Telegram API", "Application credentials are protected in private app storage.")
         body.addView(text("Create your API credentials at my.telegram.org. Use your own API ID and hash.",16f,muted))
-        val id = EditText(this).apply { hint = "API ID"; inputType = InputType.TYPE_CLASS_NUMBER }
-        val hash = EditText(this).apply { hint = "API hash"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
+        val id = EditText(this).apply { hint = "API ID"; inputType = InputType.TYPE_CLASS_NUMBER; importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO }
+        val hash = EditText(this).apply { hint = "API hash"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD; importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO }
         body.addView(id); body.addView(hash); body.addView(button("Connect") {
             val number = id.text.toString().toIntOrNull(); val value = hash.text.toString().trim()
-            if (number == null || number <= 0 || !value.matches(Regex("[0-9a-fA-F]{32}"))) status.text = "Invalid API credentials" else start(number,value)
+            if (number == null || number <= 0 || !value.matches(Regex("[0-9a-fA-F]{32}"))) status.text = "Invalid API credentials" else start(number,value,remember = true)
         })
     }
-    private fun prompt(label: String, secret: Boolean = false, number: Boolean = false, run: (String) -> Unit) {
-        val edit = EditText(this).apply { isSingleLine = true; inputType = if (secret) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD else if(number) InputType.TYPE_CLASS_PHONE else InputType.TYPE_CLASS_TEXT }
-        AlertDialog.Builder(this).setTitle(label).setView(edit).setNegativeButton("Cancel",null).setPositiveButton("OK") { _,_ -> run(if(secret) edit.text.toString() else edit.text.toString().trim()) }.show()
+    private fun prompt(label: String, secret: Boolean = false, number: Boolean = false, authentication: Boolean = false, run: (String) -> Unit) {
+        val edit = EditText(this).apply {
+            isSingleLine = true
+            inputType = if (secret) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD else if(number) InputType.TYPE_CLASS_PHONE else InputType.TYPE_CLASS_TEXT
+            if (authentication) {
+                importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+                imeOptions = imeOptions or android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            }
+        }
+        val dialog = AlertDialog.Builder(this).setTitle(label).setView(edit).setNegativeButton("Cancel",null)
+            .setPositiveButton("OK") { _,_ -> run(if(secret) edit.text.toString() else edit.text.toString().trim()) }.create()
+        if (authentication) dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        dialog.show()
+        if (authentication) dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
     private fun preferPhone(value: Boolean) {
         phonePreferred = value
@@ -310,7 +358,7 @@ class MainActivity : Activity() {
         Telegram.authorize(TdApi.RequestQrCodeAuthentication(longArrayOf()))
     }
     private fun showLoginQr(link: String) {
-        body.addView(text("On another device, open Telegram → Settings → Devices → Link Desktop Device.",16f,muted))
+        body.addView(text("On another device, open Telegram → Settings → Devices → Link Desktop Device. Never share this login QR.",16f,muted))
         val image = ImageView(this).apply {
             contentDescription = "Telegram login QR code"
             scaleType = ImageView.ScaleType.CENTER
@@ -347,6 +395,7 @@ class MainActivity : Activity() {
         })
     }
     private fun renderAuth() {
+        if (!prefs.getBoolean("privacyNoticeV1",false)) { showPrivacyNotice(); return }
         val state = Telegram.auth
         if (Telegram.closedForExit && Telegram.hasClient()) {
             screen = "auth"; clear("RELAY / closing previous session", "Waiting for TDLib to close…")
@@ -362,7 +411,7 @@ class MainActivity : Activity() {
         if (readySeen) { stopPinLookup(); attemptedPinned.clear(); catalogAccount = 0L; chats = emptyList(); topics = emptyList(); files.clear(); entries = emptyList(); chat = null; topic = null; token++; getSharedPreferences("history",Context.MODE_PRIVATE).edit().clear().apply() }
         readySeen = false; screen = "auth"; clear("RELAY / login",Telegram.authError ?: "Connect directly to Telegram")
         fun authButton(label: String, secret: Boolean = false, number: Boolean = false, fn: (String) -> TdApi.Function<*>) {
-            body.addView(button(label) { prompt(label,secret,number) { Telegram.authorize(fn(it)) } })
+            body.addView(button(label) { prompt(label,secret,number,authentication = true) { Telegram.authorize(fn(it)) } })
         }
         when (state) {
             is TdApi.AuthorizationStateClosed -> {
@@ -581,7 +630,7 @@ class MainActivity : Activity() {
         action("Refresh") { showChats(true) }; action("More chats") { chatLimit += 100; showChats(true) }
         action("History") { historyMenu() }; action("General settings") { generalSettings() }; action("Manage chats") { manageChatsMenu() }; action("Playback settings") { playbackOverlays() }; action("Clean media cache") { cleanMediaCache() }; action("Updates") { updater.menu() }
         action("Reconnect") { Telegram.reconnect(); if (!busy) showChats(true) else status.text = "[TDLib] Reconnecting…" }
-        action("Logout") { AlertDialog.Builder(this).setMessage("Log out of this Telegram session?").setNegativeButton("Cancel",null).setPositiveButton("Logout") { _,_ -> Telegram.authorize(TdApi.LogOut()) }.show() }
+        action("Logout") { AlertDialog.Builder(this).setMessage("Log out of this Telegram session? You can also revoke access in the official Telegram app under Settings > Devices. Local account history and Saved Messages documents are not automatically erased.").setNegativeButton("Cancel",null).setPositiveButton("Logout") { _,_ -> Telegram.authorize(TdApi.LogOut()) }.show() }
         val activeIndex = displayedChats.indexOfFirst { it.id == chat?.id }.takeIf { it >= 0 }
         val pinned = chatPreferences().pins
         val primary = rows(body,displayedChats.map { chatRow(it,pinned = pinned) },selection = activeIndex)
@@ -668,7 +717,7 @@ class MainActivity : Activity() {
             .setNeutralButton(if(enabled) "Disable sync" else "Enable sync") { _,_ ->
                 if(enabled) HistorySync.enable(this,false)
                 else AlertDialog.Builder(this).setTitle("Sync via Saved Messages?")
-                    .setMessage("Relay will upload filenames and playback positions to your Telegram Saved Messages as one JSON document per device. This is Telegram cloud storage, not a secret chat. No account tokens or video contents are included. Disabling sync does not delete existing documents.")
+                    .setMessage("Relay uploads one JSON document per device to your Telegram Saved Messages: filenames, hashed media IDs, playback positions and durations, update times, completion flags and a random installation ID. Telegram cloud chats are NOT end-to-end encrypted. Relay does not add encryption to this JSON. No account tokens or media bytes are included. Disable sync to stop future synchronization; delete previous documents manually in Saved Messages if desired.")
                     .setNegativeButton("Cancel",null).setPositiveButton("Enable") { _,_ -> HistorySync.enable(this,true) }.show()
             }.setPositiveButton(if(enabled) "Sync now" else "Close") { _,_ -> if(enabled) { HistorySync.request(this); status.text = "History sync requested" } }
             .show()

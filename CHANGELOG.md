@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.18 — Session protection, verified distribution and edge-to-edge status bar
+
+- Wrap TDLib's existing random database key and locally stored API hash with a non-exportable Android Keystore AES-256/GCM key. Verify migration before removing plaintext preference entries; fail closed on protection errors without silently rotating keys or deleting local data. Hardware backing is device-dependent.
+- Add a pre-login privacy notice, account/session revocation guidance, secure verification-input dialogs and explicit Saved Messages consent. Preserve existing sync settings and the unencrypted JSON format; no new account scopes, server or history metadata.
+- Add native mobile **Overlay status bar** mode: edge-to-edge video behind the transparent system status bar, navigation hidden, controls/DBG/clock inset away from system indicators and cutouts. Preserve the prior three modes, TV and PiP.
+- Distribute non-debuggable release APKs signed with the existing persistent key; reject unexpected signer, wrong package/version, unsigned or debuggable artifacts. Keep version codes, official URLs and Downloader code unchanged. Publish checksums, exact tracked source, dependency inventory and the updater manifest with matching APKs. Default unset update-channel preferences to Stable; keep explicit preferences.
+- Document actual TDLib operations and full session capability, experimental status, Telegram independence/terms, authorized content, known audit/dependency limits, signature verification, stable promotion and private vulnerability reporting. License Relay's own source GPL-3.0-only; include third-party notices and license texts. Add CodeQL and Dependabot configuration.
+- Add three standalone core session-key tests (31 total); Android build, JVM checks, Android Keystore migration and live distribution still require validation. Nightly only; stable promotion is manual after review and device tests.
+
 ## 0.1.17 — Mobile screen modes and double-tap seeking
 
 - Add persistent mobile playback screen modes: Immersive (default), Show status bar (native indicators with navigation hidden), and Use display cutout (Android 9+, OEM permitting). Keep video edge-to-edge in cutout mode while applying safe insets to controls and overlays.

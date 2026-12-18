@@ -20,6 +20,7 @@ android {
         }
     }
     buildFeatures { buildConfig = true }
+    sourceSets.getByName("main").assets.srcDir(rootProject.file("licenses"))
     namespace = "relay.app"
     compileSdk = 36
     defaultConfig {
@@ -27,7 +28,7 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = relayBuildCode
-        versionName = "0.1.17"
+        versionName = "0.1.18"
         buildConfigField("String", "UPDATE_REPO", "\"$relayRepo\"")
         buildConfigField("int", "TELEGRAM_API_ID", (relayApiId.toIntOrNull() ?: 0).toString())
         buildConfigField("String", "TELEGRAM_API_HASH", "\"$relayApiHash\"")
@@ -35,8 +36,8 @@ android {
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
     buildTypes {
-        debug { if (signingPath.isNotEmpty()) signingConfig = signingConfigs.getByName("relayPersistent") }
-        release { isMinifyEnabled = false; if (signingPath.isNotEmpty()) signingConfig = signingConfigs.getByName("relayPersistent") }
+        debug { /* Local development only; never use the distribution key. */ }
+        release { isDebuggable = false; isMinifyEnabled = false; if (signingPath.isNotEmpty()) signingConfig = signingConfigs.getByName("relayPersistent") }
     }
     splits {
         abi { isEnable = true; reset(); include("armeabi-v7a", "arm64-v8a", "x86", "x86_64"); isUniversalApk = true }

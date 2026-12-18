@@ -220,9 +220,9 @@ class PlayerActivity: Activity() {
                 onSingleTap = { if (!isFinishing && !isInPictureInPictureMode && hasWindowFocus() && !view.isControllerFullyVisible) view.showController() },
                 onSeek = { forward -> seekByTap(forward) })
         }
-        if (screenMode == PlaybackScreenMode.CUTOUT) installCutoutInsets(layout)
+        if (screenMode.edgeToEdge) installCutoutInsets(layout)
         setContentView(layout)
-        if (screenMode == PlaybackScreenMode.CUTOUT) ViewCompat.requestApplyInsets(layout)
+        if (screenMode.edgeToEdge) ViewCompat.requestApplyInsets(layout)
         if (pipAvailable) {
             ContextCompat.registerReceiver(this, pipReceiver, IntentFilter(pipControlAction), ContextCompat.RECEIVER_NOT_EXPORTED)
             pipReceiverRegistered = true
@@ -259,9 +259,13 @@ class PlayerActivity: Activity() {
     }
     /** A status bar is independent of navigation and the physical camera cutout. */
     private fun configureScreenWindow() {
-        WindowCompat.setDecorFitsSystemWindows(window,screenMode != PlaybackScreenMode.CUTOUT)
+        WindowCompat.setDecorFitsSystemWindows(window,!screenMode.edgeToEdge)
         if (screenMode == PlaybackScreenMode.STATUS_BAR) window.statusBarColor = Color.BLACK
-        if (screenMode == PlaybackScreenMode.CUTOUT && Build.VERSION.SDK_INT >= 28) {
+        if (screenMode == PlaybackScreenMode.OVERLAY_STATUS_BAR) {
+            window.statusBarColor = Color.TRANSPARENT
+            if (Build.VERSION.SDK_INT >= 29) window.isStatusBarContrastEnforced = false
+        }
+        if (screenMode.edgeToEdge && Build.VERSION.SDK_INT >= 28) {
             val attrs = window.attributes
             attrs.layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= 30)
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
@@ -274,11 +278,15 @@ class PlayerActivity: Activity() {
         val controller = nativeControls
         val controllerPadding = controller?.let { intArrayOf(it.paddingLeft,it.paddingTop,it.paddingRight,it.paddingBottom) }
         ViewCompat.setOnApplyWindowInsetsListener(layout) { _,insets ->
-            val cutout = insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.displayCutout())
-            val left = if(isInPictureInPictureMode) 0 else cutout.left
-            val top = if(isInPictureInPictureMode) 0 else cutout.top
-            val right = if(isInPictureInPictureMode) 0 else cutout.right
-            val bottom = if(isInPictureInPictureMode) 0 else cutout.bottom
+            // In overlay mode, keep only the controls/overlays outside the actual status bar.
+            // Never pad the video surface or resize the player to the bar.
+            val types = WindowInsetsCompat.Type.displayCutout() or
+                (if(screenMode.showsStatusBar) WindowInsetsCompat.Type.statusBars() else 0)
+            val safe = insets.getInsetsIgnoringVisibility(types)
+            val left = if(isInPictureInPictureMode) 0 else safe.left
+            val top = if(isInPictureInPictureMode) 0 else safe.top
+            val right = if(isInPictureInPictureMode) 0 else safe.right
+            val bottom = if(isInPictureInPictureMode) 0 else safe.bottom
             controllerPadding?.let { padding ->
                 controller?.setPadding(padding[0]+left,padding[1]+top,padding[2]+right,padding[3]+bottom)
             }
@@ -303,7 +311,7 @@ class PlayerActivity: Activity() {
         if (!::view.isInitialized || isFinishing || isInPictureInPictureMode) return
         WindowCompat.getInsetsController(window, window.decorView).apply {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            if (screenMode == PlaybackScreenMode.STATUS_BAR) {
+            if (screenMode.showsStatusBar) {
                 isAppearanceLightStatusBars = false
                 hide(WindowInsetsCompat.Type.navigationBars())
                 show(WindowInsetsCompat.Type.statusBars())
@@ -384,7 +392,7 @@ class PlayerActivity: Activity() {
         stats.visibility = if (debug && !inPictureInPictureMode) View.VISIBLE else View.GONE
         clock.visibility = if (showClock && !inPictureInPictureMode) View.VISIBLE else View.GONE
         diagnostics?.visible = debug && !inPictureInPictureMode
-        if (::playbackLayout.isInitialized && screenMode == PlaybackScreenMode.CUTOUT) ViewCompat.requestApplyInsets(playbackLayout)
+        if (::playbackLayout.isInitialized && screenMode.edgeToEdge) ViewCompat.requestApplyInsets(playbackLayout)
         if (!inPictureInPictureMode) { applyScreenMode(); if (showClock) updateClock() }
     }
     @Deprecated("Legacy API intentionally supported on Android TV") override fun onBackPressed() {
@@ -400,7 +408,7 @@ class PlayerActivity: Activity() {
         super.onConfigurationChanged(newConfig)
         gestures?.clear()
         applyScreenMode()
-        if (::playbackLayout.isInitialized && screenMode == PlaybackScreenMode.CUTOUT) ViewCompat.requestApplyInsets(playbackLayout)
+        if (::playbackLayout.isInitialized && screenMode.edgeToEdge) ViewCompat.requestApplyInsets(playbackLayout)
     }
     override fun onStart() {
         super.onStart(); val m = map ?: return

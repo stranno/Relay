@@ -44,3 +44,12 @@ Android SDK Build Tools are not available here. Real APK signing, Android compil
 0.1.16: PASS all 26 standalone JVM checks. Replaced automatic media heuristic tests with manual visibility, duplicate-name/64-bit identity, pin ordering and hide/restore transition tests. Android compilation, dialogs and account-scoped preference migration require device validation.
 
 0.1.17: Added two standalone JVM seek-tap sequence checks (28 total). Core checks and Android compilation not executed in this environment (Kotlin/Gradle and Android SDK unavailable). Device validation pending: native status bar under OxygenOS camera settings, portrait/landscape cutout insets, single/double/repeated taps, vertical gestures, progress bar, PiP and TV.
+
+
+0.1.18 — Session protection and release distribution
+PASS workflow/dependabot YAML parsing, Bash and Python syntax.
+PASS real temporary JKS: export certificate and calculate SHA-256, normalize colon-separated uppercase pin; reject mismatched pin.
+PASS simulated apksigner and apkanalyzer on synthetic APK files: accept five matching production artifacts; reject incorrect signer, multiple signers, signature failure, debug flag, wrong package/version and missing APK.
+PASS manifest generation: all five APKs, expected version/code/commit and certificate, matching sizes and SHA-256; complete nine-file release bundle; sha256sum --check verifies eight entries; tampering and missing dependency inventory rejected.
+The test did not use the maintainer's keystore or real Android APKs. Real signing, GitHub workflow execution and installation are not yet verified.
+Added three JVM tests (31 total) for AES-GCM round-trip/fresh IV, invalid/tampered envelopes and migration policy. JVM suite and Android compilation NOT executed: Kotlin compiler, Gradle and Android SDK unavailable. Physical validation pending: migrate existing login without logout, fresh QR/phone login, safe recovery on key failure, secure auth dialogs, history consent and sync, signed upgrade, all native screen modes on OxygenOS/other Android, PiP and TV. No independent audit completed.

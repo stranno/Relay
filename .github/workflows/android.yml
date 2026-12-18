@@ -1,4 +1,4 @@
-name: Android debug build
+name: Android release build
 on:
   workflow_dispatch:
   push:
@@ -25,55 +25,77 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
-      - name: Configure build identity and signing
+      - name: Configure build identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Preserve the existing monotonic version-code series and workflow filename.
+          code=$((10000 + GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT))
+          test "$GITHUB_RUN_ATTEMPT" -lt 100
+          echo "RELAY_BUILD_CODE=$code" >> "$GITHUB_ENV"
+          echo "RELAY_UPDATE_REPO=$GITHUB_REPOSITORY" >> "$GITHUB_ENV"
+      - name: Configure persistent signing (trusted default branch only)
+        if: github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch
         shell: bash
         env:
           KEYSTORE_B64: ${{ secrets.RELAY_KEYSTORE_B64 }}
           PUBLISH_NIGHTLY: ${{ vars.RELAY_PUBLISH_NIGHTLY }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           EXPECTED_CERT: ${{ vars.RELAY_SIGNING_CERT_SHA256 }}
           RELAY_KEYSTORE_PASSWORD: ${{ secrets.RELAY_KEYSTORE_PASSWORD }}
           RELAY_KEY_ALIAS: ${{ secrets.RELAY_KEY_ALIAS }}
           RELAY_KEY_PASSWORD: ${{ secrets.RELAY_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          code=$((10000 + GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT))
-          test "$GITHUB_RUN_ATTEMPT" -lt 100
-          echo "RELAY_BUILD_CODE=$code" >> "$GITHUB_ENV"
-          echo "RELAY_UPDATE_REPO=$GITHUB_REPOSITORY" >> "$GITHUB_ENV"
-          if [[ "$GITHUB_EVENT_NAME" != pull_request && "$GITHUB_REF_NAME" == "$DEFAULT_BRANCH" && "$PUBLISH_NIGHTLY" == true ]]; then
-            [[ -n "$KEYSTORE_B64" ]] || { echo '::error::RELAY_KEYSTORE_B64 is required for nightly publication'; exit 1; }
-            [[ -n "$EXPECTED_CERT" ]] || { echo '::error::Set Actions variable RELAY_SIGNING_CERT_SHA256 to the local keystore certificate SHA-256'; exit 1; }
+          if [[ -z "$KEYSTORE_B64" ]]; then
+            [[ "$PUBLISH_NIGHTLY" != true ]] || { echo '::error::Persistent signing is required for publication'; exit 1; }
+            echo 'No signing key configured. Compilation only; no installable distribution assets.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
-          if [[ -n "$KEYSTORE_B64" ]]; then
-            test -n "$RELAY_KEYSTORE_PASSWORD"
-            test -n "$RELAY_KEY_ALIAS"
-            test -n "$RELAY_KEY_PASSWORD"
-            umask 077
-            printf '%s' "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/relay-signing.jks"
-            echo "RELAY_SIGNING_PATH=$RUNNER_TEMP/relay-signing.jks" >> "$GITHUB_ENV"
-          fi
-      - run: gradle --no-daemon :core:verifyCore :app:assembleDebug
+          test -n "$RELAY_KEYSTORE_PASSWORD"
+          test -n "$RELAY_KEY_ALIAS"
+          test -n "$RELAY_KEY_PASSWORD"
+          test -n "$EXPECTED_CERT" || { echo '::error::Set Actions variable RELAY_SIGNING_CERT_SHA256'; exit 1; }
+          umask 077
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/relay-signing.jks"
+          echo "RELAY_SIGNING_PATH=$RUNNER_TEMP/relay-signing.jks" >> "$GITHUB_ENV"
+      - name: Compile and run core tests (no distribution credentials)
+        if: env.RELAY_SIGNING_PATH == ''
+        run: gradle --no-daemon :core:verifyCore :app:assembleRelease
+      - name: Compile signed production APKs and run core tests
+        if: env.RELAY_SIGNING_PATH != ''
         env:
           RELAY_API_ID: ${{ secrets.RELAY_API_ID }}
           RELAY_API_HASH: ${{ secrets.RELAY_API_HASH }}
           RELAY_KEYSTORE_PASSWORD: ${{ secrets.RELAY_KEYSTORE_PASSWORD }}
           RELAY_KEY_ALIAS: ${{ secrets.RELAY_KEY_ALIAS }}
           RELAY_KEY_PASSWORD: ${{ secrets.RELAY_KEY_PASSWORD }}
-      - name: Verify and enforce final APK signing
+        run: gradle --no-daemon :core:verifyCore :app:assembleRelease
+      - name: Verify production APKs
         if: env.RELAY_SIGNING_PATH != ''
         shell: bash
         env:
           RELAY_KEYSTORE_PASSWORD: ${{ secrets.RELAY_KEYSTORE_PASSWORD }}
           RELAY_KEY_ALIAS: ${{ secrets.RELAY_KEY_ALIAS }}
-          RELAY_KEY_PASSWORD: ${{ secrets.RELAY_KEY_PASSWORD }}
           EXPECTED_CERT: ${{ vars.RELAY_SIGNING_CERT_SHA256 }}
-        run: bash .github/scripts/verify_signing.sh app/build/outputs/apk/debug
+        run: bash .github/scripts/verify_signing.sh app/build/outputs/apk/release
+      - name: Prepare release-ready distribution bundle
+        if: env.RELAY_VERIFIED_CERT_SHA256 != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p update-assets
+          # Archive tracked source only, not the APK, signing key, caches or environment.
+          git archive --format=zip --prefix=Relay-source/ --output=update-assets/relay-source.zip "$GITHUB_SHA"
+          env -u RELAY_SIGNING_PATH gradle --no-daemon :app:dependencies --configuration releaseRuntimeClasspath > update-assets/DEPENDENCIES.txt
+          python3 .github/scripts/update_manifest.py app/build/outputs/apk/release update-assets
+          (cd update-assets && sha256sum --check SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
+        if: env.RELAY_VERIFIED_CERT_SHA256 != ''
         with:
-          name: relay-debug-apks
-          path: app/build/outputs/apk/debug/*.apk
+          name: relay-update-assets
+          path: update-assets/
           if-no-files-found: error
+          retention-days: 30
       - name: Report update publication configuration
         env:
           PUBLISH_NIGHTLY: ${{ vars.RELAY_PUBLISH_NIGHTLY }}
@@ -81,25 +103,12 @@ jobs:
         shell: bash
         run: |
           if [[ "$GITHUB_EVENT_NAME" == pull_request || "$GITHUB_REF_NAME" != "$DEFAULT_BRANCH" ]]; then
-            echo 'Nightly publication skipped: only default-branch builds publish.' >> "$GITHUB_STEP_SUMMARY"
+            echo 'Compilation and tests only; only trusted default-branch builds can be signed/published.' >> "$GITHUB_STEP_SUMMARY"
           elif [[ "$PUBLISH_NIGHTLY" != true ]]; then
-            echo 'Nightly publication disabled: set repository Actions variable RELAY_PUBLISH_NIGHTLY=true (not a secret).' >> "$GITHUB_STEP_SUMMARY"
-            echo '::warning::Nightly publication disabled. APK artifacts are built, but in-app updates need a published release.'
+            echo 'Nightly publication disabled. Signed bundles (when configured) can be tested and promoted manually.' >> "$GITHUB_STEP_SUMMARY"
           else
             echo 'Nightly publication enabled. Check the publish job and Releases after the build.' >> "$GITHUB_STEP_SUMMARY"
           fi
-      - name: Prepare update assets
-        if: github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch && vars.RELAY_PUBLISH_NIGHTLY == 'true'
-        run: |
-          test -n "${RELAY_SIGNING_PATH:-}" || { echo 'Persistent signing key required'; exit 1; }
-          test -n "${RELAY_VERIFIED_CERT_SHA256:-}" || { echo "APK signing has not been verified"; exit 1; }
-          python3 .github/scripts/update_manifest.py app/build/outputs/apk/debug update-assets
-      - uses: actions/upload-artifact@v4
-        if: github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch && vars.RELAY_PUBLISH_NIGHTLY == 'true'
-        with:
-          name: relay-update-assets
-          path: update-assets/
-          if-no-files-found: error
       - name: Remove signing key
         if: always()
         run: rm -f "$RUNNER_TEMP/relay-signing.jks"
@@ -120,7 +129,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Upload APKs before the manifest. Hash/size validation rejects a mixed build.
+          (cd update-assets && sha256sum --check SHA256SUMS.txt)
           if ! gh release view nightly --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create nightly --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title 'Relay nightly' --notes 'Automated development builds.'
           fi
@@ -131,6 +140,7 @@ jobs:
             fi
             python3 -c 'import json,sys; old,new=[json.load(open(p)) for p in sys.argv[1:]]; previous=old.get("signingCertSha256"); current=new["signingCertSha256"]; sys.exit("Refusing to replace nightly: signing certificate changed" if previous and previous != current else 0)' previous-update/relay-update.json update-assets/relay-update.json
           fi
-          gh release upload nightly update-assets/*.apk --repo "$GITHUB_REPOSITORY" --clobber
+          # Keep the existing APK names. Publish the machine-readable manifest last.
+          gh release upload nightly update-assets/*.apk update-assets/relay-source.zip update-assets/DEPENDENCIES.txt update-assets/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
           gh release upload nightly update-assets/relay-update.json --repo "$GITHUB_REPOSITORY" --clobber
-          gh release edit nightly --repo "$GITHUB_REPOSITORY" --prerelease --title "Relay nightly · build $GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT" --notes "Commit $GITHUB_SHA. Development build, not a stable release."
+          gh release edit nightly --repo "$GITHUB_REPOSITORY" --prerelease --title "Relay nightly · build $GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT" --notes "Commit $GITHUB_SHA. Development build, not a stable release. Exact Relay source: relay-source.zip. Verify using SHA256SUMS.txt."

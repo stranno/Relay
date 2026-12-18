@@ -1,0 +1,11 @@
+# Security policy
+
+Relay is experimental. It is not independently security audited, and there is no guaranteed security response SLA. Use a secondary Telegram account while the project matures. The project is maintained on a best-effort basis; reports concerning the latest stable and current nightly are welcome. Older releases may not receive backports; update to the latest reviewed compatible build when available.
+
+## Report privately
+
+Prefer [GitHub private vulnerability reporting](https://github.com/stranno/Relay/security/advisories/new) when enabled for the repository. Include the affected version, device/Android version, impact, and the minimum reproducible information needed for a maintainer to assess the report, using your own test account and synthetic media. Do not include real Telegram session files, database keys, QR login links, passwords, phone numbers, tokens, private messages, signing keys, or unredacted logs/screenshots. If private reporting is unavailable, open a public issue asking for a private reporting channel **without** posting the vulnerability or sensitive information. Do not test against other users' accounts. Coordinate disclosure after a fix or agreed timeline.
+
+Independent review is encouraged, particularly for TDLib initialization, local secret storage, updater verification, the native dependency supply chain and optional history writes. CodeQL and Dependabot configuration are included as automated assistance; they do not audit the prebuilt native AAR and are not a certification. The maintainer should enable GitHub private vulnerability reporting and Dependabot alerts in repository security settings and review results. See [PRIVACY.md](PRIVACY.md) for the application behavior and [RELEASING.md](RELEASING.md) for artifact integrity.
+
+If you suspect your account session is compromised, terminate Relay in the official Telegram client's Settings > Devices, and review other active sessions. Do not send session material to the maintainer.

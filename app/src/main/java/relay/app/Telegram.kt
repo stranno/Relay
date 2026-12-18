@@ -17,8 +17,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.CopyOnWriteArrayList
 import java.io.File
-import java.security.SecureRandom
-import android.util.Base64
 
 /** Own account, private app files, no proprietary credentials or third-party services. */
 object Telegram {
@@ -141,10 +139,7 @@ object Telegram {
         closedForExit = false
         require(id > 0 && hash.matches(Regex("[0-9a-fA-F]{32}")))
         val app = context.applicationContext
-        val prefs = app.getSharedPreferences("session", Context.MODE_PRIVATE)
-        val key = prefs.getString("dbKey", null)?.let { Base64.decode(it, Base64.NO_WRAP) } ?: ByteArray(32).also {
-            SecureRandom().nextBytes(it); check(prefs.edit().putString("dbKey", Base64.encodeToString(it, Base64.NO_WRAP)).commit())
-        }
+        val key = SessionSecrets.databaseKey(app)
         val dir = File(app.filesDir, "tdlib").apply { mkdirs() }
         val files = File(dir, "files").apply { mkdirs() }
         Client.execute(TdApi.SetLogVerbosityLevel(0))
@@ -183,8 +178,14 @@ object Telegram {
                     databaseEncryptionKey = key; useFileDatabase = true; useChatInfoDatabase = true
                     useMessageDatabase = true; useSecretChats = false; apiId = id; apiHash = hash
                     systemLanguageCode = "en"; deviceModel = Build.MODEL; systemVersion = Build.VERSION.RELEASE; applicationVersion = BuildConfig.VERSION_NAME
-                }) { r -> if (r is TdApi.Error) { authError = "${r.code}: ${r.message}"; notifyAuth() } }
-            } else if (auth == null && result is TdApi.AuthorizationState) { auth = result; notifyAuth() }
+                }) { r ->
+                    key.fill(0)
+                    if (r is TdApi.Error) { authError = "${r.code}: ${r.message}"; notifyAuth() }
+                }
+            } else {
+                key.fill(0)
+                if (auth == null && result is TdApi.AuthorizationState) { auth = result; notifyAuth() }
+            }
         }
     }
     fun send(query: TdApi.Function<*>, callback: (TdApi.Object) -> Unit = {}) {

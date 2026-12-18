@@ -240,5 +240,34 @@ fun main() {
         check(taps.tap(forward,870,860,101f,101f) == SeekTapSequence.Result.IGNORE)
         check(taps.tap(forward,900,920,Float.NaN,101f) == SeekTapSequence.Result.IGNORE)
     }
+    test("session envelope authenticates the unchanged database key and generates fresh IVs") {
+        val wrapping = javax.crypto.spec.SecretKeySpec(ByteArray(32) { (it+1).toByte() },"AES")
+        val originalKey = ByteArray(32) { (it*3).toByte() }
+        val first = SessionEnvelope.seal(wrapping,originalKey,"database")
+        val second = SessionEnvelope.seal(wrapping,originalKey,"database")
+        check(first.size == 60 && !first.contentEquals(second))
+        check(SessionEnvelope.open(wrapping,first,"database").contentEquals(originalKey))
+        check(SessionEnvelope.open(wrapping,second,"database").contentEquals(originalKey))
+    }
+    test("session envelope rejects tampering, wrong key, wrong purpose and malformed data") {
+        val wrapping = javax.crypto.spec.SecretKeySpec(ByteArray(32) { 1 },"AES")
+        val other = javax.crypto.spec.SecretKeySpec(ByteArray(32) { 2 },"AES")
+        val envelope = SessionEnvelope.seal(wrapping,ByteArray(32) { 3 },"database")
+        val corrupted = envelope.copyOf().apply { this[lastIndex] = (this[lastIndex].toInt() xor 1).toByte() }
+        fails { SessionEnvelope.open(wrapping,corrupted,"database") }
+        fails { SessionEnvelope.open(other,envelope,"database") }
+        fails { SessionEnvelope.open(wrapping,envelope,"api") }
+        fails { SessionEnvelope.open(wrapping,ByteArray(10),"database") }
+    }
+    test("session migration never rotates an existing database or lost wrapping key") {
+        val p = SessionKeyPolicy
+        val a = SessionKeyPolicy.Action.UNWRAP
+        check(p.databaseAction(true,true,true) == a)
+        check(p.databaseAction(true,false,true) == a)
+        check(p.databaseAction(false,true,true) == SessionKeyPolicy.Action.MIGRATE)
+        check(p.databaseAction(false,false,true) == SessionKeyPolicy.Action.RECOVERY_REQUIRED)
+        check(p.databaseAction(false,false,false) == SessionKeyPolicy.Action.GENERATE)
+        check(!p.mayCreateWrappingKey(true) && p.mayCreateWrappingKey(false))
+    }
     println("$passed checks passed")
 }

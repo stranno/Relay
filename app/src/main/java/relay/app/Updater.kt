@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.app.ProgressDialog
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -31,7 +32,7 @@ class Updater(private val activity: Activity) {
     private fun alive() = !activity.isFinishing && !activity.isDestroyed
     fun autoCheck() { if (prefs.getBoolean("automatic", true) && repo.isNotBlank()) check(false) }
     fun menu() {
-        val stable = prefs.getBoolean("stable", false)
+        val stable = prefs.getBoolean("stable", true)
         val automatic = prefs.getBoolean("automatic", true)
         AlertDialog.Builder(activity).setTitle("Relay / updates\n${repo.ifBlank { "not configured" }}")
             .setItems(arrayOf("Check now (${if (stable) "stable" else "nightly"})", "Channel: ${if (stable) "stable" else "nightly"} — switch", "Check on launch: ${if (automatic) "on" else "off"} — toggle")) { _, which ->
@@ -84,6 +85,8 @@ class Updater(private val activity: Activity) {
         require(meta.getInt("schema") == 1 && meta.getString("package") == activity.packageName) { "Invalid update manifest" }
         val code = meta.getInt("versionCode")
         if (code <= BuildConfig.VERSION_CODE) return null
+        val declaredCert = meta.getString("signingCertSha256").lowercase(java.util.Locale.ROOT)
+        require(declaredCert.matches(Regex("[0-9a-f]{64}")) && declaredCert == installedCertSha256()) { "Update manifest signing certificate differs from this installation" }
         val assets = meta.getJSONObject("assets")
         val abi = (Build.SUPPORTED_ABIS.toList() + "universal").firstOrNull { assets.has(it) } ?: throw IOException("No compatible APK")
         val asset = assets.getJSONObject(abi)
@@ -97,7 +100,7 @@ class Updater(private val activity: Activity) {
         if (busy) { if (manual) message("Updates", "Already working…"); return }
         if (repo.isBlank()) { if (manual) message("Updates", "No GitHub repository configured at build time."); return }
         busy = true
-        val stable = prefs.getBoolean("stable", false)
+        val stable = prefs.getBoolean("stable", true)
         worker.execute {
             val result = runCatching { findUpdate(stable) }
             activity.runOnUiThread {
@@ -153,6 +156,15 @@ class Updater(private val activity: Activity) {
         }
     }
     @Suppress("DEPRECATION")
+    private fun installedCertSha256(): String {
+        val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+        val current = activity.packageManager.getPackageInfo(activity.packageName,flags)
+        val signers = if (Build.VERSION.SDK_INT >= 28) current.signingInfo?.apkContentsSigners else current.signatures
+        require(signers?.size == 1) { "Expected one installed signing certificate" }
+        return MessageDigest.getInstance("SHA-256").digest(checkNotNull(signers).single().toByteArray())
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
+    }
+    @Suppress("DEPRECATION")
     private fun verifyApk(file: File, code: Int) {
         val pm = activity.packageManager
         val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
@@ -160,6 +172,7 @@ class Updater(private val activity: Activity) {
         val current = pm.getPackageInfo(activity.packageName, flags)
         val version = if (Build.VERSION.SDK_INT >= 28) apk.longVersionCode else apk.versionCode.toLong()
         require(apk.packageName == activity.packageName && version == code.toLong() && version > BuildConfig.VERSION_CODE) { "APK package/version mismatch" }
+        require((checkNotNull(apk.applicationInfo).flags and ApplicationInfo.FLAG_DEBUGGABLE) == 0) { "Debug APKs are not distributed as updates" }
         val a = if (Build.VERSION.SDK_INT >= 28) apk.signingInfo?.apkContentsSigners else apk.signatures
         val b = if (Build.VERSION.SDK_INT >= 28) current.signingInfo?.apkContentsSigners else current.signatures
         require(!a.isNullOrEmpty() && !b.isNullOrEmpty() && a.toSet() == b.toSet()) { "APK signing certificate differs. Install the first persistently signed build manually." }
