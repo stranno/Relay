@@ -218,5 +218,27 @@ fun main() {
         val pinned = hidden.withPins(setOf(2L,4L))
         check(pinned.visible(2L) && pinned.pins == setOf(2L,4L) && !pinned.visible(9L))
     }
+    test("double tap only seeks on a second nearby same-side tap; rapid repeats keep seeking") {
+        val taps = SeekTapSequence(300,100f,500)
+        val back = TouchSide.BRIGHTNESS
+        check(taps.tap(back,100,150,20f,50f) == SeekTapSequence.Result.WAIT)
+        check(taps.tap(back,300,340,24f,49f) == SeekTapSequence.Result.SEEK)
+        check(taps.tap(back,450,480,26f,50f) == SeekTapSequence.Result.SEEK)
+        check(taps.tap(back,900,930,26f,50f) == SeekTapSequence.Result.WAIT)
+        check(taps.tap(back,1230,1250,26f,50f) == SeekTapSequence.Result.SEEK)
+    }
+    test("seek tap sequence rejects cross-side, distant, long and cancelled taps") {
+        val taps = SeekTapSequence(300,100f,500)
+        val back = TouchSide.BRIGHTNESS; val forward = TouchSide.VOLUME
+        check(taps.tap(back,100,120,0f,0f) == SeekTapSequence.Result.WAIT)
+        check(taps.tap(forward,140,160,1f,1f) == SeekTapSequence.Result.WAIT)
+        check(taps.tap(forward,180,200,101f,101f) == SeekTapSequence.Result.WAIT)
+        check(taps.tap(forward,220,750,101f,101f) == SeekTapSequence.Result.IGNORE)
+        check(taps.tap(forward,800,820,101f,101f) == SeekTapSequence.Result.WAIT)
+        taps.reset() // cancelled pointer/vertical drag, controller shown, rotation or PiP
+        check(taps.tap(forward,840,850,101f,101f) == SeekTapSequence.Result.WAIT)
+        check(taps.tap(forward,870,860,101f,101f) == SeekTapSequence.Result.IGNORE)
+        check(taps.tap(forward,900,920,Float.NaN,101f) == SeekTapSequence.Result.IGNORE)
+    }
     println("$passed checks passed")
 }

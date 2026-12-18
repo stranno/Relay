@@ -21,16 +21,30 @@ import android.widget.LinearLayout
 
 import android.widget.TextView
 import relay.core.DragDirection
+import relay.core.SeekTapSequence
 import relay.core.TouchPolicy
 import relay.core.TouchSide
+import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
-/** Observes touches without stealing taps or the Media3 controller's own gestures. */
-internal class PlaybackGestures(private val activity: Activity, layout: FrameLayout) {
+/** Protects visible Media3 controls; only hidden-controller outer zones can own a tap. */
+internal class PlaybackGestures(private val activity: Activity, layout: FrameLayout,
+    private val verticalGestures: Boolean, private val doubleTapSeek: Boolean,
+    private val onSingleTap: () -> Unit, private val onSeek: (Boolean) -> Long?) {
     private val audio = activity.getSystemService(AudioManager::class.java)
     private val handler = Handler(Looper.getMainLooper())
-    private val slop = ViewConfiguration.get(activity).scaledTouchSlop.toFloat()
+    private val configuration = ViewConfiguration.get(activity)
+    private val slop = configuration.scaledTouchSlop.toFloat()
+    private val doubleTapTimeout = ViewConfiguration.getDoubleTapTimeout().toLong()
+    private val tapSequence = SeekTapSequence(doubleTapTimeout,configuration.scaledDoubleTapSlop.toFloat(),ViewConfiguration.getLongPressTimeout().toLong())
     private val root = layout
+    private val rootLocation = IntArray(2)
+    private var ownedTap = false
+    private var tapMoved = false
+    private var seekTotalMs = 0L
+    private var safeLeft = 0; private var safeRight = 0
+    private val singleTap = Runnable { tapSequence.reset(); seekTotalMs = 0; onSingleTap() }
     private var side: TouchSide? = null
     private var claimed = false
     private var abandoned = false
@@ -69,10 +83,22 @@ internal class PlaybackGestures(private val activity: Activity, layout: FrameLay
         // Place feedback on the opposite side of the screen, outside the touching third.
         panel.layoutParams = FrameLayout.LayoutParams(-2,-2,Gravity.CENTER_VERTICAL or
             (if (which == TouchSide.BRIGHTNESS) Gravity.RIGHT else Gravity.LEFT)).apply {
-            leftMargin = dp(24); rightMargin = dp(24)
+            leftMargin = dp(24) + safeLeft; rightMargin = dp(24) + safeRight
         }
         label.text = text; bar.visibility = if (percent == null) View.GONE else View.VISIBLE
         bar.setLevel(percent); panel.visibility = View.VISIBLE
+        handler.removeCallbacks(hide); handler.postDelayed(hide,850)
+    }
+    fun setSafeInsets(left: Int, right: Int) { safeLeft = left; safeRight = right }
+    private fun cancelTapSequence() {
+        handler.removeCallbacks(singleTap); tapSequence.reset(); seekTotalMs = 0L
+    }
+    private fun showSeek(delta: Long) {
+        seekTotalMs += delta
+        val seconds = (seekTotalMs / 1000.0).roundToLong()
+        panel.layoutParams = FrameLayout.LayoutParams(-2,-2,Gravity.CENTER)
+        label.text = if (seconds > 0) "+$seconds s" else "$seconds s"
+        bar.visibility = View.GONE; bar.setLevel(null); panel.visibility = View.VISIBLE
         handler.removeCallbacks(hide); handler.postDelayed(hide,850)
     }
     private fun systemBrightness(): Float = runCatching {
@@ -114,33 +140,59 @@ internal class PlaybackGestures(private val activity: Activity, layout: FrameLay
     fun dispatch(event: MotionEvent, controllerVisible: Boolean, forward: (MotionEvent) -> Boolean): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                claimed = false; abandoned = false; x = event.x; y = event.y
+                root.getLocationOnScreen(rootLocation)
+                claimed = false; abandoned = false; tapMoved = false
+                x = event.rawX-rootLocation[0]; y = event.rawY-rootLocation[1]
                 side = if(controllerVisible) null else TouchPolicy.side(x,root.width.toFloat())
+                ownedTap = doubleTapSeek && side != null
+                // Wait for this possible second tap to finish. Center/controls stay native.
+                if (ownedTap) handler.removeCallbacks(singleTap) else cancelTapSequence()
+                if (ownedTap) return true
             }
-            MotionEvent.ACTION_POINTER_DOWN -> { side = null; abandoned = true }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                side = null; abandoned = true; cancelTapSequence()
+                if (ownedTap || claimed) return true
+            }
             MotionEvent.ACTION_MOVE -> {
                 val which = side
+                val dx = event.rawX-rootLocation[0]-x; val dy = event.rawY-rootLocation[1]-y
+                if (ownedTap && maxOf(abs(dx),abs(dy)) >= slop) { tapMoved = true; cancelTapSequence() }
                 if (!abandoned && which != null && event.pointerCount == 1) {
-                    val dx = event.x-x; val dy = event.y-y
                     if (!claimed) when(TouchPolicy.direction(dx,dy,slop)) {
                         DragDirection.REJECTED -> { side = null; abandoned = true }
                         DragDirection.UNDECIDED -> Unit
-                        DragDirection.VERTICAL -> if (!controllerVisible && start(which)) {
-                            val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
-                            try { forward(cancel) } finally { cancel.recycle() }
-                            claimed = true
+                        DragDirection.VERTICAL -> if (verticalGestures && !controllerVisible && start(which)) {
+                            if (!ownedTap) {
+                                val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
+                                try { forward(cancel) } finally { cancel.recycle() }
+                            }
+                            claimed = true; cancelTapSequence()
                         } else { side = null; abandoned = true }
                     }
                     if (claimed) update(which,dy)
                 }
-                if (claimed) return true
+                if (claimed || ownedTap) return true
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                val consume = claimed; claimed = false; side = null; abandoned = false
+                val consume = claimed || ownedTap
+                val which = side
+                val upX = event.rawX-rootLocation[0]; val upY = event.rawY-rootLocation[1]
+                if (ownedTap && !claimed && !abandoned && !tapMoved && !controllerVisible && which != null &&
+                    event.actionMasked == MotionEvent.ACTION_UP && event.pointerCount == 1 &&
+                    maxOf(abs(upX-x),abs(upY-y)) < slop && TouchPolicy.side(upX,root.width.toFloat()) == which) {
+                    when(tapSequence.tap(which,event.downTime,event.eventTime,x,y)) {
+                        SeekTapSequence.Result.WAIT -> {
+                            seekTotalMs = 0L; handler.postDelayed(singleTap,doubleTapTimeout)
+                        }
+                        SeekTapSequence.Result.SEEK -> onSeek(which == TouchSide.VOLUME)?.let { showSeek(it) }
+                        SeekTapSequence.Result.IGNORE -> cancelTapSequence()
+                    }
+                } else if (consume) cancelTapSequence()
+                claimed = false; ownedTap = false; side = null; abandoned = false; tapMoved = false
                 if (consume) return true
             }
         }
-        return if (claimed) true else forward(event)
+        return if (claimed || ownedTap) true else forward(event)
     }
     fun pipChanged(inPip: Boolean) {
         clear()
@@ -152,5 +204,8 @@ internal class PlaybackGestures(private val activity: Activity, layout: FrameLay
             brightnessBeforePip = null
         }
     }
-    fun clear() { claimed = false; side = null; abandoned = false; handler.removeCallbacks(hide); panel.visibility = View.GONE }
+    fun clear() {
+        claimed = false; ownedTap = false; side = null; abandoned = false; tapMoved = false
+        cancelTapSequence(); handler.removeCallbacks(hide); panel.visibility = View.GONE
+    }
 }

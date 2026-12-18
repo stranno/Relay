@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.17 — Mobile screen modes and double-tap seeking
+
+- Add persistent mobile playback screen modes: Immersive (default), Show status bar (native indicators with navigation hidden), and Use display cutout (Android 9+, OEM permitting). Keep video edge-to-edge in cutout mode while applying safe insets to controls and overlays.
+- Add an optional mobile Double-tap seek mode, replacing only Media3 rewind/forward buttons. Left/right outer thirds invoke the existing Media3 seek commands (default 5 seconds back, 15 forward); successive nearby taps accumulate feedback. A single outer tap opens controls after the system double-tap window, while center taps, visible controls, and vertical brightness/volume gestures retain their behavior.
+- Keep native controls and immersive mode on TV, and existing PiP actions, player engine, buffering, streaming, history, authentication, signing and updater unchanged. Android build and device validation pending.
+
 ## 0.1.16 — Manual chat organization
 
 - Remove automatic media classification, background message searches and heuristic-result caching; migrate obsolete per-account filter settings while retaining existing pins.

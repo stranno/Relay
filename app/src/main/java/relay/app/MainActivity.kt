@@ -520,6 +520,33 @@ class MainActivity : Activity() {
         }
     }
     private fun playbackOverlays() {
+        if (!PlayerActivity.supportsGestures(this)) { playbackOptions(); return }
+        val settings = getSharedPreferences("playback",Context.MODE_PRIVATE)
+        val mode = PlaybackScreenMode.from(settings.getString("screenMode",null))
+        val doubleTap = settings.getBoolean("doubleTapSeek",false)
+        AlertDialog.Builder(this).setTitle("Playback settings")
+            .setItems(arrayOf("Screen mode: ${mode.label}",
+                "Seek controls: ${if(doubleTap) "Double-tap seek" else "Native player buttons"}",
+                "Overlays, gestures and cache")) { _,index ->
+                when(index) {
+                    0 -> {
+                        val modes = PlaybackScreenMode.available()
+                        AlertDialog.Builder(this).setTitle("Screen mode")
+                            .setSingleChoiceItems(modes.map { it.label }.toTypedArray(),modes.indexOf(mode)) { dialog,choice ->
+                                settings.edit().putString("screenMode",modes[choice].key).apply()
+                                dialog.dismiss(); playbackOverlays()
+                            }.setNegativeButton("Cancel",null).show()
+                    }
+                    1 -> AlertDialog.Builder(this).setTitle("Seek controls")
+                        .setSingleChoiceItems(arrayOf("Native player buttons","Double-tap seek"),if(doubleTap) 1 else 0) { dialog,choice ->
+                            settings.edit().putBoolean("doubleTapSeek",choice == 1).apply()
+                            dialog.dismiss(); playbackOverlays()
+                        }.setNegativeButton("Cancel",null).show()
+                    2 -> playbackOptions()
+                }
+            }.setPositiveButton("Close",null).show()
+    }
+    private fun playbackOptions() {
         val settings = getSharedPreferences("playback",Context.MODE_PRIVATE)
         val pip = PlayerActivity.supportsPip(this)
         val options = mutableListOf("showDebug" to "Diagnostics (DBG)", "showClock" to "Clock")
@@ -530,7 +557,7 @@ class MainActivity : Activity() {
         val keys = options.map { it.first }.toTypedArray()
         val labels = options.map { it.second }.toTypedArray()
         val checked = BooleanArray(keys.size) { settings.getBoolean(keys[it], keys[it] in setOf("autoPip","touchGestures","limitCache")) }
-        AlertDialog.Builder(this).setTitle("Playback settings")
+        AlertDialog.Builder(this).setTitle(if(PlayerActivity.supportsGestures(this)) "Overlays, gestures and cache" else "Playback settings")
             .setMultiChoiceItems(labels, checked) { _, index, enabled ->
                 settings.edit().putBoolean(keys[index], enabled).apply()
             }

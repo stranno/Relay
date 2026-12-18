@@ -42,3 +42,5 @@ Android SDK Build Tools are not available here. Real APK signing, Android compil
 0.1.15: PASS all 26 standalone JVM checks, including balanced versus legacy cache decisions, probable video/archive classification and pinned/unknown visibility/order. Android build, TDLib metadata searches and cache barriers, UI gestures and real latency are not executed in this environment.
 
 0.1.16: PASS all 26 standalone JVM checks. Replaced automatic media heuristic tests with manual visibility, duplicate-name/64-bit identity, pin ordering and hide/restore transition tests. Android compilation, dialogs and account-scoped preference migration require device validation.
+
+0.1.17: Added two standalone JVM seek-tap sequence checks (28 total). Core checks and Android compilation not executed in this environment (Kotlin/Gradle and Android SDK unavailable). Device validation pending: native status bar under OxygenOS camera settings, portrait/landscape cutout insets, single/double/repeated taps, vertical gestures, progress bar, PiP and TV.

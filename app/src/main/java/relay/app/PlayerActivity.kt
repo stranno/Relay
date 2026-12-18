@@ -29,6 +29,7 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.annotation.OptIn
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -86,6 +87,9 @@ class PlayerActivity: Activity() {
     private var reader: TdRangeReader? = null
     private var map: PieceMap? = null
     private lateinit var view: PlayerView
+    private lateinit var playbackLayout: FrameLayout
+    private var nativeControls: View? = null
+    private var screenMode = PlaybackScreenMode.IMMERSIVE
     private lateinit var stats: TextView
     private lateinit var clock: TextView
     private var gestures: PlaybackGestures? = null
@@ -181,8 +185,19 @@ class PlayerActivity: Activity() {
         lastSaved = resume; lastSavedAt = android.os.SystemClock.elapsedRealtime(); lastUploadAt = lastSavedAt
         debug = playbackPrefs.getBoolean("showDebug",false)
         showClock = playbackPrefs.getBoolean("showClock",false)
+        val touch = supportsGestures(this)
+        screenMode = if(touch) PlaybackScreenMode.from(playbackPrefs.getString("screenMode",null)) else PlaybackScreenMode.IMMERSIVE
+        val doubleTapSeek = touch && playbackPrefs.getBoolean("doubleTapSeek",false)
+        val verticalGestures = touch && playbackPrefs.getBoolean("touchGestures",true)
+        configureScreenWindow()
         val layout = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
-        view = PlayerView(this).apply { useController = true; controllerShowTimeoutMs = 4000; setShowSubtitleButton(true); setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING); isFocusable = true }
+        playbackLayout = layout
+        view = PlayerView(this).apply {
+            useController = true; controllerShowTimeoutMs = 4000; setShowSubtitleButton(true)
+            if (doubleTapSeek) { setShowRewindButton(false); setShowFastForwardButton(false) }
+            setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING); isFocusable = true
+        }
+        nativeControls = view.findViewById<View>(androidx.media3.ui.R.id.exo_controller)
         layout.addView(view,FrameLayout.LayoutParams(-1,-1))
         stats = TextView(this).apply { setTextColor(Color.rgb(131,217,155)); setBackgroundColor(0xB0101418.toInt()); textSize = 11f; typeface = android.graphics.Typeface.MONOSPACE; setPadding(12,12,12,12); visibility = if(debug) android.view.View.VISIBLE else android.view.View.GONE; isClickable = false; isFocusable = false }
         layout.addView(stats,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.START))
@@ -199,25 +214,29 @@ class PlayerActivity: Activity() {
             isClickable = false; isFocusable = false
         }
         layout.addView(clock,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.END).apply { topMargin = dp(16); marginEnd = dp(20) })
-        if (supportsGestures(this) && playbackPrefs.getBoolean("touchGestures",true)) {
-            volumeControlStream = AudioManager.STREAM_MUSIC
-            gestures = PlaybackGestures(this,layout)
+        if (verticalGestures || doubleTapSeek) {
+            if (verticalGestures) volumeControlStream = AudioManager.STREAM_MUSIC
+            gestures = PlaybackGestures(this,layout,verticalGestures,doubleTapSeek,
+                onSingleTap = { if (!isFinishing && !isInPictureInPictureMode && hasWindowFocus() && !view.isControllerFullyVisible) view.showController() },
+                onSeek = { forward -> seekByTap(forward) })
         }
+        if (screenMode == PlaybackScreenMode.CUTOUT) installCutoutInsets(layout)
         setContentView(layout)
+        if (screenMode == PlaybackScreenMode.CUTOUT) ViewCompat.requestApplyInsets(layout)
         if (pipAvailable) {
             ContextCompat.registerReceiver(this, pipReceiver, IntentFilter(pipControlAction), ContextCompat.RECEIVER_NOT_EXPORTED)
             pipReceiverRegistered = true
         }
         if (showClock) updateClock()
         view.requestFocus()
-        enterImmersiveMode()
+        applyScreenMode()
     }
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         val controls = gestures
         if (controls == null || !::view.isInitialized || isInPictureInPictureMode ||
             (event.source and android.view.InputDevice.SOURCE_TOUCHSCREEN) != android.view.InputDevice.SOURCE_TOUCHSCREEN)
             return super.dispatchTouchEvent(event)
-        return controls.dispatch(event,view.isControllerFullyVisible) { super.dispatchTouchEvent(it) }
+        return controls.dispatch(event,view.isControllerFullyVisible || nativeControls?.isShown == true) { super.dispatchTouchEvent(it) }
     }
     private fun dp(n: Int) = (n * resources.displayMetrics.density + .5f).toInt()
     private fun updateClock() {
@@ -238,12 +257,72 @@ class PlayerActivity: Activity() {
         } ?: "--:--"
         clock.text = "Now ${timeFormat.format(Date(now))}\nLeft $durationText\nEnd $finishText"
     }
-    private fun enterImmersiveMode() {
+    /** A status bar is independent of navigation and the physical camera cutout. */
+    private fun configureScreenWindow() {
+        WindowCompat.setDecorFitsSystemWindows(window,screenMode != PlaybackScreenMode.CUTOUT)
+        if (screenMode == PlaybackScreenMode.STATUS_BAR) window.statusBarColor = Color.BLACK
+        if (screenMode == PlaybackScreenMode.CUTOUT && Build.VERSION.SDK_INT >= 28) {
+            val attrs = window.attributes
+            attrs.layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= 30)
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            window.attributes = attrs
+        }
+    }
+    /** Video may extend into the cutout area, but interactive controls and overlays may not. */
+    private fun installCutoutInsets(layout: FrameLayout) {
+        val controller = nativeControls
+        val controllerPadding = controller?.let { intArrayOf(it.paddingLeft,it.paddingTop,it.paddingRight,it.paddingBottom) }
+        ViewCompat.setOnApplyWindowInsetsListener(layout) { _,insets ->
+            val cutout = insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.displayCutout())
+            val left = if(isInPictureInPictureMode) 0 else cutout.left
+            val top = if(isInPictureInPictureMode) 0 else cutout.top
+            val right = if(isInPictureInPictureMode) 0 else cutout.right
+            val bottom = if(isInPictureInPictureMode) 0 else cutout.bottom
+            controllerPadding?.let { padding ->
+                controller?.setPadding(padding[0]+left,padding[1]+top,padding[2]+right,padding[3]+bottom)
+            }
+            // Physical left/right are converted to start/end for RTL layouts.
+            val rtl = layout.layoutDirection == View.LAYOUT_DIRECTION_RTL
+            val statsStart = if(rtl) right else left
+            val statsParams = stats.layoutParams as FrameLayout.LayoutParams
+            if (statsParams.marginStart != statsStart || statsParams.topMargin != top) {
+                statsParams.marginStart = statsStart; statsParams.topMargin = top; stats.layoutParams = statsParams
+            }
+            val clockEnd = dp(20) + (if(rtl) left else right)
+            val clockTop = dp(16)+top
+            val clockParams = clock.layoutParams as FrameLayout.LayoutParams
+            if (clockParams.marginEnd != clockEnd || clockParams.topMargin != clockTop) {
+                clockParams.marginEnd = clockEnd; clockParams.topMargin = clockTop; clock.layoutParams = clockParams
+            }
+            gestures?.setSafeInsets(left,right)
+            insets
+        }
+    }
+    private fun applyScreenMode() {
         if (!::view.isInitialized || isFinishing || isInPictureInPictureMode) return
         WindowCompat.getInsetsController(window, window.decorView).apply {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            hide(WindowInsetsCompat.Type.systemBars())
+            if (screenMode == PlaybackScreenMode.STATUS_BAR) {
+                isAppearanceLightStatusBars = false
+                hide(WindowInsetsCompat.Type.navigationBars())
+                show(WindowInsetsCompat.Type.statusBars())
+            } else hide(WindowInsetsCompat.Type.systemBars())
         }
+    }
+    /** Delegate to the same Media3 commands and increments as the native buttons. */
+    private fun seekByTap(forward: Boolean): Long? {
+        val p = player ?: return null
+        if (isFinishing || isInPictureInPictureMode || !p.isCommandAvailable(
+            if(forward) Player.COMMAND_SEEK_FORWARD else Player.COMMAND_SEEK_BACK)) return null
+        val from = p.currentPosition.coerceAtLeast(0L)
+        val delta = if (forward) {
+            val remaining = if (p.duration >= 0L) (p.duration-from).coerceAtLeast(0L) else Long.MAX_VALUE-from
+            minOf(p.seekForwardIncrement,remaining)
+        } else -minOf(p.seekBackIncrement,from)
+        if (delta == 0L) return null
+        if (forward) p.seekForward() else p.seekBack()
+        return delta
     }
     private fun pipWanted(): Boolean = autoPip && !leaving && !isFinishing &&
         player?.let { it.playWhenReady && (it.playbackState == Player.STATE_READY || it.playbackState == Player.STATE_BUFFERING) } == true
@@ -305,21 +384,23 @@ class PlayerActivity: Activity() {
         stats.visibility = if (debug && !inPictureInPictureMode) View.VISIBLE else View.GONE
         clock.visibility = if (showClock && !inPictureInPictureMode) View.VISIBLE else View.GONE
         diagnostics?.visible = debug && !inPictureInPictureMode
-        if (!inPictureInPictureMode) { enterImmersiveMode(); if (showClock) updateClock() }
+        if (::playbackLayout.isInitialized && screenMode == PlaybackScreenMode.CUTOUT) ViewCompat.requestApplyInsets(playbackLayout)
+        if (!inPictureInPictureMode) { applyScreenMode(); if (showClock) updateClock() }
     }
     @Deprecated("Legacy API intentionally supported on Android TV") override fun onBackPressed() {
         leaving = true; updatePip(); finish()
     }
-    override fun onResume() { super.onResume(); Telegram.activityResumed(); enterImmersiveMode(); updatePip() }
-    override fun onPause() { Telegram.activityPaused(); super.onPause() }
+    override fun onResume() { super.onResume(); Telegram.activityResumed(); applyScreenMode(); updatePip() }
+    override fun onPause() { gestures?.clear(); Telegram.activityPaused(); super.onPause() }
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) enterImmersiveMode()
+        if (hasFocus) applyScreenMode() else gestures?.clear()
     }
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         gestures?.clear()
-        enterImmersiveMode()
+        applyScreenMode()
+        if (::playbackLayout.isInitialized && screenMode == PlaybackScreenMode.CUTOUT) ViewCompat.requestApplyInsets(playbackLayout)
     }
     override fun onStart() {
         super.onStart(); val m = map ?: return
