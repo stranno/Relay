@@ -46,7 +46,7 @@ android {
 dependencies {
     implementation(project(":core"))
     implementation("androidx.core:core:1.13.1")
-    implementation("io.github.tdlib-android:core:0.1.4")
+    implementation("io.github.tdlib-android:core:0.1.6")
     implementation("androidx.media3:media3-exoplayer:1.6.1")
     implementation("androidx.media3:media3-ui:1.6.1")
     implementation("com.google.zxing:core:3.5.4")
