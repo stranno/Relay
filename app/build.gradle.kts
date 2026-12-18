@@ -49,5 +49,5 @@ dependencies {
     implementation("io.github.tdlib-android:core:0.1.4")
     implementation("androidx.media3:media3-exoplayer:1.6.1")
     implementation("androidx.media3:media3-ui:1.6.1")
-    implementation("com.google.zxing:core:3.5.3")
+    implementation("com.google.zxing:core:3.5.4")
 }
