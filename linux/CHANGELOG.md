@@ -1,5 +1,14 @@
 # Linux experimental changelog
 
+## Relay Playback Probe 0.2.0
+
+- Add a separate, local media test using KNULLI's existing FFmpeg and MPV.
+- Generate four synthetic six-second H.264 and HEVC 720p/1080p clips with AAC.
+- Measure software decode speed, peak memory and frame count, then run
+  actual video/audio playback with hardware-decoder selection and diagnostics.
+- Inspect advertised MPV drivers and possible Cedar library locations.
+- Record bounded per-test results; leave Android and the original probe unchanged.
+
 ## Relay Probe 0.1.0
 
 - Add a dependency-light diagnostic launcher for KNULLI's Ports menu.

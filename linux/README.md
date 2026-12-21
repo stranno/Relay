@@ -49,3 +49,34 @@ runtimes or firmware modifications. It supports extraction on exFAT
 5. Package and validate releases independently of Android.
 
 These are planned milestones, not implemented playback features.
+
+## Stage 1: Relay Playback Probe
+
+The initial TrimUI Smart Pro report from KNULLI (Buildroot 2024.11, AArch64,
+glibc 2.40) confirms native SDL2, FFmpeg 7.1.1, MPV, ALSA and the Cedar,
+ION, disp and G2D kernel device nodes. FFmpeg advertises no hardware
+acceleration methods; V4L2 decoder wrappers alone do not prove that the
+hardware can be used. The first test therefore uses the existing media
+tools rather than bundling another engine.
+
+Generate a manually installable playback test package on a development
+system with Python 3, FFmpeg with libx264/libx265/AAC, and ffprobe:
+
+```sh
+python3 linux/package-playback-probe.py
+```
+
+Extract `linux/dist/relay-playback-probe-v0.2.0.zip` into `roms/ports`.
+Run **Relay Playback Probe**. It first benchmarks software decoding of
+four generated H.264 / HEVC clips (720p and 1080p, 30 fps, 180 frames
+each), then attempts real-time video and audio playback in the firmware's
+MPV using automatic hardware decoding selection. SDL output is preferred
+if MPV advertises it. Each test is time-limited. No firmware or Telegram
+session is modified. The resulting `relay-playback-report.txt` records
+the actual FFmpeg benchmark, MPV output and decoder/drop properties when
+available, and checks for possible Cedar userspace libraries. Report
+individual visual/audio observations along with the TXT.
+
+The clips are synthetic (not representative of all real media). The ZIP
+contains the generated MP4s, but repository source contains only their
+generator. The native SDL2/Cedar backend is not yet implemented.
