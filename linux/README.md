@@ -66,7 +66,7 @@ system with Python 3, FFmpeg with libx264/libx265/AAC, and ffprobe:
 python3 linux/package-playback-probe.py
 ```
 
-Extract `linux/dist/relay-playback-probe-v0.2.0.zip` into `roms/ports`.
+Extract `linux/dist/relay-playback-probe-v0.2.1.zip` into `roms/ports`.
 Run **Relay Playback Probe**. It first benchmarks software decoding of
 four generated H.264 / HEVC clips (720p and 1080p, 30 fps, 180 frames
 each), then attempts real-time video and audio playback in the firmware's
@@ -80,3 +80,13 @@ individual visual/audio observations along with the TXT.
 The clips are synthetic (not representative of all real media). The ZIP
 contains the generated MP4s, but repository source contains only their
 generator. The native SDL2/Cedar backend is not yet implemented.
+
+### KNULLI MPV compatibility hotfix (0.2.1)
+
+The first report on TrimUI Smart Pro confirmed all four FFmpeg software
+decodes, but MPV 0.40.0 failed during option parsing because the firmware
+does not support `--no-osc`. Avoid this option, inspect `--list-options`
+before enabling optional diagnostics, and keep the existing samples.
+A hotfix-only ZIP can overwrite the probe script and README without
+replacing the MP4s. The volume is increased slightly to make the quiet
+synthetic tone easier to hear.

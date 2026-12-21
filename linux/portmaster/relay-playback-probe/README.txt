@@ -1,7 +1,9 @@
-Relay Playback Probe 0.2.0
+Relay Playback Probe 0.2.1
 ========================
 
 Extrae el ZIP en roms/ports/ de la particion SHARE de KNULLI.
+Si usas el ZIP hotfix, sobreescribe los dos archivos existentes
+y conserva la carpeta samples/ del paquete 0.2.0.
 Actualiza la lista de juegos y ejecuta Relay Playback Probe.
 Es normal que durante los benchmarks iniciales la pantalla este
 negra; no se esta reproduciendo video hasta terminar esas pruebas.

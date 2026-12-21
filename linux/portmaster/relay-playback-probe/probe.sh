@@ -32,7 +32,7 @@ bounded() {
     printf '[exit %s]\n' "$status"
     return "$status"
 }
-printf 'Relay Playback Probe 0.2.0\nReport format: 1\n'
+printf 'Relay Playback Probe 0.2.1\nReport format: 1\n'
 printf 'UTC: '; date -u '+%Y-%m-%dT%H:%M:%SZ' || true
 printf 'Architecture: '; uname -m
 printf 'Kernel: '; uname -r
@@ -90,20 +90,40 @@ section 'MPV playback, auto hardware decoder'
 printf 'Four 6-second clips; video and quiet audio should be visible/audible.\n'
 printf 'If output is unavailable, the report records the error and the next clip is attempted.\n'
 if command -v mpv >/dev/null 2>&1; then
-    # Prefer SDL when built into the firmware player; it uses the handheld's
-    # existing SDL display backend rather than assuming a desktop/X11.
+    # Probe build-specific options rather than assuming a desktop build.
+    # In particular, some mpv builds omit Lua/OSC entirely.
+    options=$(timeout -k 3 8 mpv --no-config --list-options 2>&1 || true)
+    has_option() { printf '%s\n' "$options" | grep -Eq "^[[:space:]]*--$1([[:space:]]|$)"; }
+    set -- --no-config --hwdec=auto --fullscreen --volume=50
+    # Keep persistent watch-later state disabled on builds that support it.
+    if has_option resume-playback; then set -- "$@" --no-resume-playback; fi
+    if has_option save-position-on-quit; then set -- "$@" --save-position-on-quit=no; fi
+    if has_option input-terminal; then set -- "$@" --no-input-terminal; fi
+    if has_option msg-level; then set -- "$@" --msg-level=all=info; fi
+    if has_option terminal; then set -- "$@" --terminal=yes; fi
+    if has_option term-osd; then set -- "$@" --term-osd=force; fi
+    # Prefer SDL only when advertised; otherwise keep automatic VO selection.
     vo_help=$(timeout -k 3 8 mpv --no-config --vo=help 2>&1 || true)
     if printf '%s\n' "$vo_help" | grep -Eq '^[[:space:]]*sdl[[:space:]]'; then
-        # A trailing comma lets mpv try its normal VO alternatives if SDL fails.
-        set -- '--vo=sdl,'
+        set -- "$@" '--vo=sdl,'
         printf 'Video output preference: SDL, then automatic fallback\n'
     else
-        set --
         printf 'Video output preference: firmware automatic selection\n'
     fi
     # These are mpv property expansions, not shell variables.
     playing='PROBE start codec=${video-codec} hwdec=${hwdec-current} vo=${current-vo} ao=${current-ao}'
     status_line='PROBE pos=${=playback-time} hwdec=${hwdec-current} vo=${current-vo} ao=${current-ao} dropped=${frame-drop-count} decoder_dropped=${decoder-frame-drop-count} avsync=${avsync}'
+    if has_option term-playing-msg; then
+        set -- "$@" "--term-playing-msg=$playing"
+    else
+        printf 'term-playing-msg unavailable; using ordinary MPV log.\n'
+    fi
+    if has_option term-status-msg; then
+        set -- "$@" "--term-status-msg=$status_line"
+    else
+        printf 'term-status-msg unavailable; using ordinary MPV log.\n'
+    fi
+    # OSC is deliberately not configured: no-osc is absent on KNULLI 0.40.0.
     for clip in h264-720p hevc-720p h264-1080p hevc-1080p; do
         file="$base/samples/$clip.mp4"
         printf '\n----- %s -----\n' "$clip"
@@ -111,11 +131,7 @@ if command -v mpv >/dev/null 2>&1; then
             printf 'MISSING SAMPLE\n'
             continue
         fi
-        bounded 20 mpv --no-config --no-resume-playback --save-position-on-quit=no \
-            --hwdec=auto --fullscreen --no-osc --no-input-terminal --volume=35 \
-            --msg-level=all=info --terminal=yes --term-osd=force \
-            "--term-playing-msg=$playing" "--term-status-msg=$status_line" \
-            "$@" "$file" || true
+        bounded 20 mpv "$@" "$file" || true
         sleep 1
     done
 else

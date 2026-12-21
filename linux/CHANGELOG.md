@@ -1,5 +1,12 @@
 # Linux experimental changelog
 
+## Relay Playback Probe 0.2.1
+
+- Avoid the unsupported MPV OSC flag in the Smart Pro KNULLI build.
+- Detect optional MPV command-line arguments before enabling them.
+- Increase playback volume slightly for the quiet test tone.
+- Reuse the identical four synthetic media samples.
+
 ## Relay Playback Probe 0.2.0
 
 - Add a separate, local media test using KNULLI's existing FFmpeg and MPV.

@@ -77,7 +77,7 @@ def add(archive, name, data):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path,
-                        default=ROOT / "dist/relay-playback-probe-v0.2.0.zip")
+                        default=ROOT / "dist/relay-playback-probe-v0.2.1.zip")
     args = parser.parse_args()
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as temp:
