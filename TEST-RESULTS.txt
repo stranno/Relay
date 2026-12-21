@@ -53,3 +53,15 @@ PASS simulated apksigner and apkanalyzer on synthetic APK files: accept five mat
 PASS manifest generation: all five APKs, expected version/code/commit and certificate, matching sizes and SHA-256; complete nine-file release bundle; sha256sum --check verifies eight entries; tampering and missing dependency inventory rejected.
 The test did not use the maintainer's keystore or real Android APKs. Real signing, GitHub workflow execution and installation are not yet verified.
 Added three JVM tests (31 total) for AES-GCM round-trip/fresh IV, invalid/tampered envelopes and migration policy. JVM suite and Android compilation NOT executed: Kotlin compiler, Gradle and Android SDK unavailable. Physical validation pending: migrate existing login without logout, fresh QR/phone login, safe recovery on key failure, secure auth dialogs, history consent and sync, signed upgrade, all native screen modes on OxygenOS/other Android, PiP and TV. No independent audit completed.
+
+
+0.1.19 — Audio compatibility and native audio packaging
+Maintainer device reports (v0.1.18, confirmed 2026-12-20/21):
+- Anbernic RG Cube: hardware HEVC video decode, zero dropped frames in the supplied DBG frame, approximately 149 MiB sampled PSS, ~1.22 s first frame and 31.8 s buffered. E-AC-3 not selected; AAC conversion of the same video played with audio. The original E-AC-3 file also exhibited a decoding error in desktop FFmpeg, so the exact cause of the original audio failure is not conclusively isolated.
+- Fire TV Stick with 1 GB RAM: responsive menu navigation and smooth video streaming of files around 8 GB, including the reported large-file samples. Media3 showed no selected audio track for affected files. AC-3/E-AC-3 audio compatibility was reported missing on this setup. These are initial user-reported tests, not a comprehensive RAM or prolonged-storage benchmark.
+Patch-preparation checks:
+PASS Media3 1.6.1 Java and JNI source retrieved at exact upstream commit; Git blob hashes verified. FFmpeg 6.1.7 source release/commit verified; pinned in build script.
+PASS Bash/Python syntax and workflow YAML parsing.
+PASS synthetic APK ZIP and ELF-header fixtures: four architecture splits and universal accepted, absent/wrong-architecture library, missing APK and ambiguous signed/unsigned outputs rejected.
+PASS synthetic source ZIP: corresponding native source and build metadata appended, prior Relay archive entries retained; duplicate or incomplete assets rejected.
+No Android SDK/NDK, Kotlin compiler or Gradle in this patch-preparation environment. No real JNI library, APK, actual audio decode or JVM checks executed here. CI must compile all ABIs and verify APK packaging; physical tests still needed for AC-3/E-AC-3/other newly supported audio, optional FFmpeg preference, native AAC, hardware video, HDMI/audio outputs, memory, seek and prolonged storage pressure. No claims of independent audit or patent clearance.

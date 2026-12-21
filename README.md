@@ -4,7 +4,7 @@ Relay is an independent, text-first Android and Android TV media browser for fil
 
 **Experimental software — a secondary Telegram account is recommended during development.** Relay is not affiliated with Telegram and has not undergone an independent security audit. Login grants a full Telegram cloud session, not a read-only permission. Read [Privacy and TDLib access](PRIVACY.md), [Security and vulnerability reporting](SECURITY.md), and the [Telegram API terms](https://core.telegram.org/api/terms) before connecting. Only play content you are legally authorized to access; users are responsible for their use. Unofficial clients must follow Telegram’s terms, and violations may lead to account or API restrictions.
 
-**Current stable release:** [v0.1.16](https://github.com/stranno/Relay/releases/tag/v0.1.16). Phone and basic Android TV playback have been tested, including raw binary splits, QR login, history synchronization, picture-in-picture and touch gestures. Dedicated testing on low-memory Fire TV devices is pending. See [CHANGELOG.md](CHANGELOG.md) for the version history.
+**Current stable release:** [latest stable](https://github.com/stranno/Relay/releases/latest). Phone and Android TV playback, raw binary splits, QR login, history synchronization, picture-in-picture and touch gestures have been tested. Initial tests of v0.1.18 on a 1 GB Fire TV Stick confirm responsive navigation and smooth video streaming of files up to approximately 8 GB. AC-3/E-AC-3 audio compatibility issues were observed on that device and an Anbernic RG Cube; the latter played an AAC conversion correctly. The v0.1.19 FFmpeg audio fallback is intended to address these issues and needs device validation. See [CHANGELOG.md](CHANGELOG.md) for version history.
 
 ## Download and installation
 
@@ -27,7 +27,7 @@ GitHub Releases is the official binary distribution source. From v0.1.18, signed
 
 Downloader is an optional third-party shortcut to the official GitHub asset, not a separate APK distributor. Alternatively, enter the [permanent APK download URL](https://github.com/stranno/Relay/releases/latest/download/relay-universal.apk) directly. The code points to this URL, which serves the universal APK of the latest stable release, provided the asset name stays unchanged. Relay includes its own updater; open **Updates** and select **Stable** to follow stable releases, or **Nightly** for development builds. From v0.1.18, new/unset channel preferences default to Stable; an existing explicit choice is preserved.
 
-**Supported media:** individual media files and raw binary splits such as `Movie.mkv.001`, `Movie.mkv.002`, etc. RAR, 7z and ZIP archives are not supported yet. Fire TV compatibility and performance on low-memory devices have not been fully validated.
+**Supported media:** individual media files and raw binary splits such as `Movie.mkv.001`, `Movie.mkv.002`, etc. RAR, 7z and ZIP archives are not supported yet. Initial low-memory Fire TV navigation and large-file video streaming have been verified by the maintainer; sustained playback, storage pressure and the new software audio fallback require further tests.
 
 ## Design
 
@@ -35,6 +35,7 @@ Downloader is an optional third-party shortcut to the official GitHub asset, not
 - TDLib official upstream Java/JNI API, via pinned community-built `io.github.tdlib-android:core:0.1.4` (no KTX wrapper). Minimum Android 8 (API 26), ARM32/ARM64/x86/x86-64 builds plus universal.
 - A standalone JVM core: `PieceMap`, `VirtualMedia.readAt` and `RangeReader`. Physical slices can omit container headers; the initial catalog supports raw splits only. No assembly of a complete file in memory or on disk.
 - Media3 1.6.1 progressive source with custom `DataSource`. Reads are limited to 64 KiB, TDLib requests up to 16 MiB per window, Media3 buffers 6–30 seconds with a compressed sample allocator target of 48 MiB, or 24 MiB when Android reports low RAM or total memory is at most 2 GiB (not a hard RAM cap). Time is subordinate to the byte target; startup requires up to 1 second and recovery after rebuffering up to 3 seconds. Direct reading from TDLib's local file, not a second application-level cache.
+- Native platform audio decoding and passthrough remain the default. The official Media3 FFmpeg audio renderer is available as a fallback for AC-3, E-AC-3, DTS/DTS-HD, TrueHD and ALAC (audio only; no video decoder, general FFmpeg CLI or server). Unsupported profiles, output routes and damaged tracks can still fail.
 - Normal Android PlayerView controls for touch and remote, with immersive system-bar hiding during playback. Resume and recent playback history in private local preferences, with opt-in Telegram synchronization. Optional diagnostic overlay (DBG) reports codec, decoder, frame rate, bitrate, dropped frames, sampled PSS/peak, RX throughput, read part, physical file/byte, allocated TDLib storage and rebuffering statistics.
 
 - On supported non-TV devices, native picture-in-picture (PiP) automatically opens when leaving an actively requested video for Home; disable it in **Playback settings → Picture-in-picture on Home**. Paused/ended videos do not automatically enter PiP. The floating window uses the existing Media3 player, hides DBG/clock/controls and keeps local history checkpoints. Tap the PiP window for native rewind 10 seconds, play/pause and forward 10 seconds actions; Android controls the appearance and number of action slots. Seek actions depend on player capabilities. Android may disable or restrict PiP. No extra player or background service.
@@ -43,11 +44,19 @@ Downloader is an optional third-party shortcut to the official GitHub asset, not
 ## Build on GitHub (no credentials in the repository)
 
 1. Fork or upload this repository, including `.github/workflows/android.yml`. A public repository is required for anonymous in-app updates. Never commit Telegram credentials, session files or signing keys.
-2. Open **Actions → Android release build** and select **Run workflow** if needed. CI runs core checks before assembling release APKs.
-3. A trusted default-branch build with the persistent signing key and certificate pin configured produces the **relay-update-assets** artifact. It contains five signed, non-debuggable APKs, the manifest, checksums, exact source snapshot and dependency inventory. Build outputs without configured signing are development artifacts only and must not be published.
+2. Open **Actions → Android release build** and select **Run workflow** if needed. CI builds the pinned audio decoder from source for all four ABIs using Android NDK and CMake, runs core checks and verifies that the release APKs package the native library.
+3. A trusted default-branch build with the persistent signing key and certificate pin configured produces the **relay-update-assets** artifact. It contains five signed, non-debuggable APKs, the manifest, checksums, exact Relay source snapshot including corresponding FFmpeg source, and dependency inventory. Build outputs without configured signing are development artifacts only and must not be published.
 4. Install the signed APK matching the device, or the universal APK. Follow [RELEASING.md](RELEASING.md) to verify it and promote a tested build to a stable release without rebuilding.
 
-Local alternative: Android Studio with JDK 17, Android SDK 36, Build Tools 35.0.0, Gradle 8.11.1. No Gradle wrapper binary is bundled; use installed Gradle or generate one with `gradle wrapper --gradle-version 8.11.1`. Run `gradle :core:verifyCore :app:assembleDebug` for local development. Debug APKs use a development signing key and are not intended for distribution.
+Local alternative (Linux/WSL): Android Studio with JDK 17, Android SDK 36, Build Tools 35.0.0, NDK 27.2.12479018, CMake 3.22.1, Gradle 8.11.1, Git and GNU Make. No Gradle wrapper binary is bundled; use installed Gradle or generate one with `gradle wrapper --gradle-version 8.11.1`. With ANDROID_HOME set, run:
+
+```sh
+sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1'
+bash .github/scripts/build_ffmpeg.sh
+gradle :core:verifyCore :app:assembleDebug
+```
+
+The build only downloads the pinned FFmpeg source once and keeps generated files under ignored `.relay-ffmpeg/`. Android APK builds fail if any of the four native audio libraries is missing; the standalone JVM checks do not need native libraries. Debug APKs use a development signing key and are not intended for distribution. See [third-party notices](licenses/NOTICE.md) for provenance and license details.
 
 ## Optional: QR-first builds without manual API entry
 
@@ -131,6 +140,7 @@ After a series of smaller changes and successful device tests, choose a stable c
 ## Playback diagnostics (DBG)
 
 - Video/audio codec, declared frame rate, profile and track average bitrate where available; unavailable values are shown as `—`. The estimated whole-file bitrate is virtual file bytes divided by media duration (including audio and container overhead).
+- Audio diagnostics show detected tracks (up to three listed, including unsupported ones), selected count, MIME type, sample rate, channels, bitrate, decoder name, initialization duration, first audio-advancing callback latency, last sink/codec error class, and the FFmpeg version/selection mode. Enumerated available Android audio outputs are not proof of the actual active route. A missing decoder name can also occur during direct passthrough.
 - Actual video decoder name, hardware/software designation when exposed by Android 10+; older devices show unknown rather than assuming acceleration. Dropped video frames are accumulated from Media3 analytics.
 - PSS and sampled peak PSS: sampled roughly every two seconds over the active player instance, not a continuous maximum. RX current/average rates are app-UID received network bytes over the sample interval and session, not a measurement of file bitrate or TDLib-only traffic. They include other Relay network activity. Both use a monotonic clock.
 - `Part (read)` is the loader's current virtual read position, which can run ahead of the displayed video; the existing TDLib reader status shows its last observed physical file and range.
@@ -138,11 +148,15 @@ After a series of smaller changes and successful device tests, choose a stable c
 - `Stalls` counts buffering while playback is requested after playback first begins, excluding initial startup, explicit seeks and paused buffering. Totals include an active stall. The counters reset when the player instance is recreated (including on return from background).
 - Diagnostics add one scheduled sampling thread per active player, released on stop. No extra TDLib requests, no new media buffers and no changes to download priorities or player settings.
 
+## Audio compatibility
+
+By default, Media3 selects native decoding or passthrough when supported, otherwise using the FFmpeg audio renderer for the compiled formats. This is format/track-selection fallback, not an automatic player restart after every runtime decoder or HDMI error. If a device incorrectly advertises native support, enable **Prefer FFmpeg audio (compatibility)** in Playback settings (on mobile: **Overlays, audio, gestures and cache**) and reopen playback. This prefers the FFmpeg renderer for supported formats; other formats still use MediaCodec. FFmpeg decodes audio to PCM, not a Dolby Atmos or DTS:X object-audio renderer. There is no change to video hardware acceleration or buffering.
+
 ## Playback screen, touch gestures and disk cache
 
 - **Playback settings → Screen mode** (mobile only): **Immersive** hides both system bars as before; **Show status bar** keeps the real Android status bar while hiding navigation; **Use display cutout** (Android 9+) allows the video into the camera-cutout area and keeps controls, DBG and clock outside the cutout. **Overlay status bar** draws the video edge-to-edge underneath the real transparent Android status bar, while keeping playback controls, clock and diagnostics clear of the bar and camera cutout. OEM camera/cutout settings can still override the window policy. Reopen playback after changing settings. TV remains immersive; no system status bar simulation or extra permissions.
 - **Playback settings → Seek controls** (mobile only): **Native player buttons** is the default. **Double-tap seek** replaces only rewind/forward buttons with short, nearby repeated taps in the left/right third when controls are hidden; the amounts match the Media3 commands (5 seconds back, 15 seconds forward by default). Additional nearby taps continue the same direction with cumulative on-screen feedback. A single side tap opens controls after the system double-tap timeout; the center tap opens controls immediately. Visible controls, the progress bar, brightness/volume gestures, TV and PiP remain independent. Double-tap mode works even when vertical gestures are disabled.
-- On mobile, the remaining playback checkboxes are under **Playback settings → Overlays, gestures and cache**; on TV they remain directly in Playback settings.
+- On mobile, the remaining playback checkboxes are under **Playback settings → Overlays, audio, gestures and cache**; on TV they remain directly in Playback settings.
 
 - **Playback settings → Touch brightness / volume gestures** (default on for touchscreen, non-TV devices): swipe vertically in the left or right third while the playback controls are hidden. The center and visible Media3 controls remain available; with native buttons enabled, taps and horizontal gestures retain their original handling. PiP and TV are excluded. The short-lived overlay shows a vertical level bar and percentage on the opposite side of the screen from the gesture. Brightness changes only the player window; dragging below the minimum restores the system setting (`AUTO`, adaptive only if enabled in Android). Volume changes the Android music stream, not digital gain; fixed-volume routes are left alone. No settings-write permission is requested. The manifest adds the normal `MODIFY_AUDIO_SETTINGS` permission for multimedia volume.
 - **Playback settings → Limit streaming disk cache** (default on): favor playback latency. Recycle the active partial file only when free disk space drops below 512 MiB and its allocated bytes reach 64 MiB, on a cache miss before a new range request. The active file can grow beyond 256 MiB when space is available. At least ten seconds between attempts per active file; a complete file or currently readable range is not recycled mid-playback. The existing 16 MiB TDLib request window and Media3 buffer targets are unchanged. When changing parts or releasing playback, close the read handle, cancel the download and request eviction of eligible media.
@@ -163,12 +177,12 @@ Recommended first physical tests: single small self-owned MP4; binary split of t
 
 ## Known limitations / next gates
 
-- v0.1.18 adds three standalone session-key policy/envelope checks to the previous 28. This delivery has not run the Android or JVM test suites; see [TEST-RESULTS.txt](TEST-RESULTS.txt). QR/phone login, existing-session migration, Keystore failure recovery, history opt-in, signed in-place updates and the new overlay mode need physical validation.
-- Previous phone playback, basic Android TV navigation, QR login, history synchronization and binary split streaming have been reported working. Fire TV with 1 GiB RAM, long-form playback, systematic cross-device history, deep-sleep recovery and sustained disk-cache behavior remain unverified. No independent audit or claim of production readiness.
+- v0.1.19 retains the 31 standalone JVM core checks. Android compilation, native audio compilation and the JVM suite were not run in the patch-preparation environment; packaging-script fixtures were checked. See [TEST-RESULTS.txt](TEST-RESULTS.txt). QR/phone login, session migration, recovery, history, signed upgrades and playback modes remain regression-test targets.
+- Previous phone playback, Android TV navigation, QR login, history synchronization and binary split streaming have been reported working. Initial 1 GB Fire TV Stick testing of v0.1.18 confirmed responsive navigation and video streaming of approximately 8 GB media; Anbernic RG Cube video and AAC audio also worked. The new FFmpeg renderer still needs physical validation (especially AC-3/E-AC-3, HDMI and low-memory use). Long-form playback under sustained storage pressure, systematic cross-device history and deep-sleep recovery remain unverified. No independent audit or claim of production readiness.
 - API terms compliance and exact corresponding source/notice obligations for prebuilt native dependencies require review before broader stable distribution; see [RELEASING.md](RELEASING.md) and [third-party notices](licenses/NOTICE.md).
 - Only one playback session, one active TDLib file request, no cross-part prefetch, no throughput-adaptive scheduling. Buffer target is not a strict memory limit.
 - TDLib owns the on-disk cache. Relay requests eligible media eviction through TDLib, never by unlinking cache files. The per-active-file recycling threshold is a best-effort trigger, not a hard cap on all stored bytes; old cache files, complete files during playback and files TDLib refuses to delete may remain. Use **Clean media cache** to recover eligible historical media. Seeking backward or reopening an evicted file may require downloading again.
-- No FFmpeg audio extension yet, so codec support depends on Media3 and device decoders. No mpv, external HTTP, RAR/7z/ZIP parsing, incremental persistent catalog or global search yet.
+- Video decoding still depends on platform MediaCodec support. The FFmpeg extension covers only the selected audio formats, not all codecs or containers. No mpv, external HTTP, RAR/7z/ZIP parsing, incremental persistent catalog or global search yet.
 - TDLib connection states and network lifecycle are now tracked, with bounded catalog retries; recovery from deep sleep or a stuck native client is not yet verified on physical hardware. Main list chat loading and forum pagination are basic; large chats may require multiple scans. File grouping is by chat/topic and exact basename; ambiguous same-name uploads are not resolved automatically.
 - No authenticated server, no bypass of Telegram access controls, no scraping of proprietary TeveFlipe services. This project contains no TeveFlipe source or APK resources.
 
@@ -178,5 +192,6 @@ Recommended first physical tests: single small self-owned MP4; binary split of t
 - Android AAR distribution (community-maintained): https://github.com/AkashPriyadarshii/tdlib-android — https://tdlib-android.vercel.app/setup
 - Media3 (Apache 2.0): https://github.com/androidx/media
 - ZXing (Apache 2.0), used only for authentication QR: https://github.com/zxing/zxing
+- FFmpeg 6.1.7 audio-only build (GPLv3+ configuration) and the official Media3 1.6.1 FFmpeg audio extension (Apache 2.0): see [third-party notices](licenses/NOTICE.md).
 
 Relay’s own source is licensed under the [GNU General Public License, version 3 only (GPL-3.0-only)](LICENSE). Third-party components retain their own licenses; see [third-party notices](licenses/NOTICE.md) and the [release guide](RELEASING.md).

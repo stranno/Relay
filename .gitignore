@@ -1,0 +1,5 @@
+/.relay-ffmpeg/
+.gradle/
+**/build/
+**/.cxx/
+local.properties

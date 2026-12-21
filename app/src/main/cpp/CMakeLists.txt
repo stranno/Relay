@@ -1,0 +1,17 @@
+# The JNI bridge is the unmodified Apache-2.0 Media3 1.6.1 audio extension.
+# FFmpeg is statically linked from the ABI-specific audio-only build.
+cmake_minimum_required(VERSION 3.21.0)
+project(RelayFfmpeg C CXX)
+set(CMAKE_CXX_STANDARD 11)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+foreach(lib avutil swresample avcodec)
+    add_library(${lib} STATIC IMPORTED)
+    set_target_properties(${lib} PROPERTIES IMPORTED_LOCATION "${FFMPEG_ROOT}/lib/lib${lib}.a")
+endforeach()
+add_library(ffmpegJNI SHARED ffmpeg_jni.cc)
+target_include_directories(ffmpegJNI PRIVATE "${FFMPEG_ROOT}/include")
+target_link_libraries(ffmpegJNI PRIVATE android swresample avcodec avutil log m)
+if(ANDROID_ABI STREQUAL "arm64-v8a")
+    target_link_options(ffmpegJNI PRIVATE "-Wl,-Bsymbolic")
+endif()
+target_link_options(ffmpegJNI PRIVATE "-Wl,-z,max-page-size=16384")

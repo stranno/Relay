@@ -43,6 +43,7 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.PlayerView
 import relay.core.Piece
@@ -421,9 +422,15 @@ class PlayerActivity: Activity() {
         val policy = BufferPolicy.forDevice(am?.isLowRamDevice != false,info.totalMem)
         val buffers = DefaultLoadControl.Builder().setBufferDurationsMs(policy.minMs,policy.maxMs,policy.startMs,policy.rebufferMs)
             .setTargetBufferBytes(policy.targetBytes).setPrioritizeTimeOverSizeThresholds(false).setBackBuffer(0,false).build()
-        val p = ExoPlayer.Builder(this).setLoadControl(buffers).build(); player = p; view.player = p
+        // Default mode keeps platform decoding/passthrough first. A preference is
+        // available for devices which advertise a native audio path but fail to play it.
+        val preferFfmpeg = playbackPrefs.getBoolean("preferFfmpegAudio",false)
+        val renderers = DefaultRenderersFactory(this).setExtensionRendererMode(
+            if (preferFfmpeg) DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+            else DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+        val p = ExoPlayer.Builder(this,renderers).setLoadControl(buffers).build(); player = p; view.player = p
         val head = ReadHead()
-        val d = PlaybackDiagnostics(this, m, head, r); diagnostics = d; d.visible = debug && !isInPictureInPictureMode
+        val d = PlaybackDiagnostics(this, m, head, r, preferFfmpeg); diagnostics = d; d.visible = debug && !isInPictureInPictureMode
         p.addAnalyticsListener(d); p.addListener(d)
         p.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) { updatePip() }

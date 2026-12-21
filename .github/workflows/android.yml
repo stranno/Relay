@@ -21,7 +21,9 @@ jobs:
       - uses: android-actions/setup-android@v4.0.3
         with:
           packages: platform-tools
-      - run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
+      - run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1'
+      - name: Build pinned FFmpeg audio extension (four ABIs)
+        run: bash .github/scripts/build_ffmpeg.sh
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
@@ -70,6 +72,8 @@ jobs:
           RELAY_KEY_ALIAS: ${{ secrets.RELAY_KEY_ALIAS }}
           RELAY_KEY_PASSWORD: ${{ secrets.RELAY_KEY_PASSWORD }}
         run: gradle --no-daemon :core:verifyCore :app:assembleRelease
+      - name: Verify audio extension packaging
+        run: python3 .github/scripts/verify_ffmpeg_apks.py app/build/outputs/apk/release
       - name: Verify production APKs
         if: env.RELAY_SIGNING_PATH != ''
         shell: bash
@@ -86,7 +90,11 @@ jobs:
           mkdir -p update-assets
           # Archive tracked source only, not the APK, signing key, caches or environment.
           git archive --format=zip --prefix=Relay-source/ --output=update-assets/relay-source.zip "$GITHUB_SHA"
+          # Preserve the exact corresponding native source inside the same source asset.
+          python3 .github/scripts/bundle_ffmpeg_source.py update-assets/relay-source.zip
           env -u RELAY_SIGNING_PATH gradle --no-daemon :app:dependencies --configuration releaseRuntimeClasspath > update-assets/DEPENDENCIES.txt
+          printf '\nNative dependency:\n' >> update-assets/DEPENDENCIES.txt
+          cat .relay-ffmpeg/BUILD-INFO.txt >> update-assets/DEPENDENCIES.txt
           python3 .github/scripts/update_manifest.py app/build/outputs/apk/release update-assets
           (cd update-assets && sha256sum --check SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4

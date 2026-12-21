@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.19 — Audio compatibility and low-memory validation
+
+- Add the official Media3 FFmpeg audio renderer (pinned 1.6.1 source, FFmpeg 6.1.7 built for all four ABIs) as a native-first fallback for AC-3, E-AC-3, DTS/DTS-HD, TrueHD and ALAC. Optional Prefer FFmpeg audio setting for devices reporting unusable native support; no video decoder change.
+- Expand DBG with detected and selected audio tracks, support status, format, decoder, audio initialization/advancing latency, available output types, FFmpeg availability and last audio error class.
+- Keep existing TDLib download, buffering, cache, history and video playback behavior. Record successful initial low-memory Fire TV testing (responsive navigation and video streaming of approximately 8 GB files) and the Anbernic AAC confirmation.
+- Build the minimal audio extension from pinned source in both Android and CodeQL workflows, verify per-ABI packaging, include corresponding FFmpeg source in the distribution source archive and document licensing and remaining device validation. Release artifacts and signing identity stay unchanged.
+
 ## 0.1.18 — Session protection, verified distribution and edge-to-edge status bar
 
 - Wrap TDLib's existing random database key and locally stored API hash with a non-exportable Android Keystore AES-256/GCM key. Verify migration before removing plaintext preference entries; fail closed on protection errors without silently rotating keys or deleting local data. Hardware backing is device-dependent.

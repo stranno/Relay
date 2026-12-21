@@ -1,6 +1,8 @@
 package relay.app
 
 import android.content.Context
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.media.MediaCodecInfo.CodecProfileLevel
 import android.media.MediaCodecList
 import android.net.TrafficStats
@@ -16,6 +18,7 @@ import androidx.media3.common.Format
 import androidx.media3.common.Player
 import androidx.media3.common.util.CodecSpecificDataUtil
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.decoder.ffmpeg.FfmpegLibrary
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import relay.core.PieceMap
@@ -30,8 +33,15 @@ import java.util.concurrent.TimeUnit
 class ReadHead { @Volatile var position = -1L }
 
 @OptIn(UnstableApi::class)
-class PlaybackDiagnostics(context: Context, private val map: PieceMap, val head: ReadHead, private val reader: TdRangeReader) : AnalyticsListener, Player.Listener, AutoCloseable {
+class PlaybackDiagnostics(context: Context, private val map: PieceMap, val head: ReadHead, private val reader: TdRangeReader, private val preferFfmpeg: Boolean) : AnalyticsListener, Player.Listener, AutoCloseable {
     private val dir = File(context.filesDir, "tdlib/files")
+    private val audioManager = context.getSystemService(AudioManager::class.java)
+    // The FfmpegAudioRenderer checks availability through the same library loader.
+    private val ffmpegVersion by lazy { runCatching { FfmpegLibrary.getVersion() }.getOrNull() }
+    private var audioDecoder = "—"
+    private var audioInitMs: Long? = null
+    private var audioAdvancingMs: Long? = null
+    private var audioError: String? = null
     private val rate = ReceiveRate()
     private val stalls = RebufferStats()
     private val worker = Executors.newSingleThreadScheduledExecutor()
@@ -53,7 +63,7 @@ class PlaybackDiagnostics(context: Context, private val map: PieceMap, val head:
     @Volatile private var sample = Sample()
     private var lastDiskMs = -1L
     private data class Sample(val pss: Long? = null, val peak: Long? = null,
-        val rx: ReceiveRate.Sample = ReceiveRate.Sample(null, null), val disk: Long? = null)
+        val rx: ReceiveRate.Sample = ReceiveRate.Sample(null, null), val disk: Long? = null, val outputs: String = "—")
     init {
         worker.scheduleWithFixedDelay({
             // No TDLib requests, no new media buffers, and no work on the playback/UI thread.
@@ -66,7 +76,11 @@ class PlaybackDiagnostics(context: Context, private val map: PieceMap, val head:
                 disk = runCatching { allocatedBytes(dir) }.getOrNull()
                 lastDiskMs = SystemClock.elapsedRealtime()
             }
-            sample = Sample(pss, if (pss == null) previous.peak else maxOf(pss, previous.peak ?: 0L), rx, disk)
+            val outputs = if (visible) runCatching {
+                audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)?.map { outputLabel(it.type) }
+                    ?.distinct()?.take(5)?.joinToString(", ")?.ifBlank { "none reported" } ?: "—"
+            }.getOrDefault("—") else previous.outputs
+            sample = Sample(pss, if (pss == null) previous.peak else maxOf(pss, previous.peak ?: 0L), rx, disk, outputs)
         }, 0, 2, TimeUnit.SECONDS)
     }
     override fun onVideoDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
@@ -78,6 +92,22 @@ class PlaybackDiagnostics(context: Context, private val map: PieceMap, val head:
     }
     override fun onVideoDecoderReleased(eventTime: AnalyticsListener.EventTime, decoderName: String) {
         if (decoder == decoderName) { decoder = "—"; decoderKind = "unknown" }
+    }
+    override fun onAudioDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
+        audioDecoder = decoderName
+        audioInitMs = initializationDurationMs
+    }
+    override fun onAudioDecoderReleased(eventTime: AnalyticsListener.EventTime, decoderName: String) {
+        if (audioDecoder == decoderName) { audioDecoder = "—"; audioInitMs = null }
+    }
+    override fun onAudioPositionAdvancing(eventTime: AnalyticsListener.EventTime, playoutStartSystemTimeMs: Long) {
+        if (audioAdvancingMs == null) audioAdvancingMs = (SystemClock.elapsedRealtime() - started).coerceAtLeast(0)
+    }
+    override fun onAudioSinkError(eventTime: AnalyticsListener.EventTime, audioSinkError: Exception) {
+        audioError = "sink: ${audioSinkError.javaClass.simpleName}"
+    }
+    override fun onAudioCodecError(eventTime: AnalyticsListener.EventTime, audioCodecError: Exception) {
+        audioError = "codec: ${audioCodecError.javaClass.simpleName}"
     }
     override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) { dropped += droppedFrames.toLong() }
     override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
@@ -105,7 +135,24 @@ class PlaybackDiagnostics(context: Context, private val map: PieceMap, val head:
             appendLine("${p.videoSize.width}x${p.videoSize.height} · ${v?.frameRate?.takeIf { it > 0 }?.let { f(it.toDouble()) } ?: "—"} fps · ${v?.sampleMimeType ?: "—"}")
             appendLine("Profile ${profile(v)} · video ${bitrate(v)}")
             appendLine("Decoder $decoder [$decoderKind] · dropped $dropped")
-            appendLine("Audio ${a?.sampleMimeType ?: "—"} · ${a?.channelCount?.takeIf { it > 0 } ?: "—"} ch · ${bitrate(a)}")
+            appendLine("Audio ${a?.sampleMimeType ?: "—"} · ${a?.sampleRate?.takeIf { it > 0 } ?: "—"} Hz · ${a?.channelCount?.takeIf { it > 0 } ?: "—"} ch · ${bitrate(a)}")
+            appendLine("Audio dec $audioDecoder · init ${audioInitMs?.let { "$it ms" } ?: "—"} · advancing ${audioAdvancingMs?.let { "$it ms" } ?: "—"}")
+            appendLine("FFmpeg ${ffmpegVersion ?: "unavailable"} · ${if (preferFfmpeg) "preferred" else "fallback"}")
+            val groups = p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+            val total = groups.sumOf { it.length }
+            val selected = groups.sumOf { group -> (0 until group.length).count { group.isTrackSelected(it) } }
+            appendLine("Audio tracks $selected/$total selected · outputs: ${s.outputs}")
+            var shown = 0
+            loop@ for (group in groups) for (i in 0 until group.length) {
+                if (shown >= 3) break@loop
+                val format = group.getTrackFormat(i)
+                val mime = format.sampleMimeType ?: "—"
+                val mark = if (group.isTrackSelected(i)) "*" else "-"
+                shown++
+                appendLine("  $mark $shown $mime · ${format.channelCount.takeIf { it > 0 } ?: "—"} ch · ${supportLabel(group.getTrackSupport(i))}")
+            }
+            if (total > shown) appendLine("  +${total - shown} tracks")
+            audioError?.let { appendLine("Audio error $it") }
             appendLine("PSS ${s.pss?.div(1024) ?: "—"} / peak ${s.peak?.div(1024) ?: "—"} MiB")
             appendLine("RX app ${f(s.rx.currentMbps)} / avg ${f(s.rx.averageMbps)} Mbps")
             appendLine("Part (read) ${part ?: "—"}/${map.pieces.size} · ${map.size / 1000000} MB · avg file ${f(totalMbps)} Mbps")
@@ -118,6 +165,25 @@ class PlaybackDiagnostics(context: Context, private val map: PieceMap, val head:
         }
     }
     override fun close() { worker.shutdownNow() }
+    private fun supportLabel(support: Int): String = when (support) {
+        C.FORMAT_HANDLED -> "supported"
+        C.FORMAT_EXCEEDS_CAPABILITIES -> "exceeds capabilities"
+        C.FORMAT_UNSUPPORTED_DRM -> "DRM unsupported"
+        C.FORMAT_UNSUPPORTED_SUBTYPE -> "codec unsupported"
+        C.FORMAT_UNSUPPORTED_TYPE -> "type unsupported"
+        else -> "unknown ($support)"
+    }
+    // These are enumerated AVAILABLE outputs, not the actual routed AudioTrack.
+    private fun outputLabel(type: Int): String = when (type) {
+        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "speaker"
+        AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> "earpiece"
+        AudioDeviceInfo.TYPE_HDMI -> "HDMI"
+        AudioDeviceInfo.TYPE_HDMI_ARC -> "HDMI ARC"
+        AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET -> "wired"
+        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "Bluetooth"
+        AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_ACCESSORY -> "USB"
+        else -> "type $type"
+    }
     private fun f(n: Double?): String = n?.let { String.format(Locale.US, "%.1f", it) } ?: "—"
     private fun bitrate(format: Format?): String = format?.averageBitrate?.takeIf { it > 0 }?.let { "${f(it / 1000000.0)} Mbps" } ?: "—"
     private fun profile(format: Format?): String {

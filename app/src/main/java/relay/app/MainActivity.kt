@@ -576,7 +576,7 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle("Playback settings")
             .setItems(arrayOf("Screen mode: ${mode.label}",
                 "Seek controls: ${if(doubleTap) "Double-tap seek" else "Native player buttons"}",
-                "Overlays, gestures and cache")) { _,index ->
+                "Overlays, audio, gestures and cache")) { _,index ->
                 when(index) {
                     0 -> {
                         val modes = PlaybackScreenMode.available()
@@ -601,12 +601,13 @@ class MainActivity : Activity() {
         val options = mutableListOf("showDebug" to "Diagnostics (DBG)", "showClock" to "Clock")
         if (pip) options.add("autoPip" to "Picture-in-picture on Home")
         if (PlayerActivity.supportsGestures(this)) options.add("touchGestures" to "Touch brightness / volume gestures")
+        options.add("preferFfmpegAudio" to "Prefer FFmpeg audio (compatibility)")
         options.add("limitCache" to "Limit streaming disk cache")
         options.add("legacyCache" to "Legacy aggressive cache (benchmark only)")
         val keys = options.map { it.first }.toTypedArray()
         val labels = options.map { it.second }.toTypedArray()
         val checked = BooleanArray(keys.size) { settings.getBoolean(keys[it], keys[it] in setOf("autoPip","touchGestures","limitCache")) }
-        AlertDialog.Builder(this).setTitle(if(PlayerActivity.supportsGestures(this)) "Overlays, gestures and cache" else "Playback settings")
+        AlertDialog.Builder(this).setTitle(if(PlayerActivity.supportsGestures(this)) "Overlays, audio, gestures and cache" else "Playback settings")
             .setMultiChoiceItems(labels, checked) { _, index, enabled ->
                 settings.edit().putBoolean(keys[index], enabled).apply()
             }
