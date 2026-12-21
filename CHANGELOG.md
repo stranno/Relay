@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.20 — Android updater certificate compatibility
+
+- Request both modern and legacy certificate-reading flags when inspecting a downloaded APK. Use the modern current-signer result whenever available, falling back only to legacy certificate metadata where necessary; require exactly one signer with the same SHA-256 fingerprint as the installed app. Preserve all manifest, checksum, package, version and Android-installer checks.
+- Distinguish unreadable signing certificates from actual certificate mismatches. Address the reported v0.1.18/v0.1.19 updater failure on Fire TV and RG Cube (the OnePlus mobile update succeeded); device validation still required. A verified manual in-place upgrade may be needed once to install the fixed updater.
+
 ## 0.1.19 — Audio compatibility and low-memory validation
 
 - Add the official Media3 FFmpeg audio renderer (pinned 1.6.1 source, FFmpeg 6.1.7 built for all four ABIs) as a native-first fallback for AC-3, E-AC-3, DTS/DTS-HD, TrueHD and ALAC. Optional Prefer FFmpeg audio setting for devices reporting unusable native support; no video decoder change.

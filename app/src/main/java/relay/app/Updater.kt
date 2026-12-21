@@ -167,15 +167,29 @@ class Updater(private val activity: Activity) {
     @Suppress("DEPRECATION")
     private fun verifyApk(file: File, code: Int) {
         val pm = activity.packageManager
-        val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+        // Some Android releases collect archive signing certificates only when
+        // GET_SIGNATURES is present, even on API 28+ (AOSP issues 159537841, 243324820).
+        // Request both on newer devices; prefer current signer information when exposed.
+        val flags = if (Build.VERSION.SDK_INT >= 28)
+            PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
+        else PackageManager.GET_SIGNATURES
         val apk = pm.getPackageArchiveInfo(file.absolutePath, flags) ?: throw IOException("Invalid APK")
-        val current = pm.getPackageInfo(activity.packageName, flags)
         val version = if (Build.VERSION.SDK_INT >= 28) apk.longVersionCode else apk.versionCode.toLong()
         require(apk.packageName == activity.packageName && version == code.toLong() && version > BuildConfig.VERSION_CODE) { "APK package/version mismatch" }
         require((checkNotNull(apk.applicationInfo).flags and ApplicationInfo.FLAG_DEBUGGABLE) == 0) { "Debug APKs are not distributed as updates" }
-        val a = if (Build.VERSION.SDK_INT >= 28) apk.signingInfo?.apkContentsSigners else apk.signatures
-        val b = if (Build.VERSION.SDK_INT >= 28) current.signingInfo?.apkContentsSigners else current.signatures
-        require(!a.isNullOrEmpty() && !b.isNullOrEmpty() && a.toSet() == b.toSet()) { "APK signing certificate differs. Install the first persistently signed build manually." }
+        val signers = if (Build.VERSION.SDK_INT >= 28) {
+            val info = apk.signingInfo
+            if (info != null) info.apkContentsSigners else apk.signatures
+        } else apk.signatures
+        val signer = signers?.singleOrNull() ?: throw IOException(
+            if (signers.isNullOrEmpty()) "Cannot read the APK signing certificate on this Android device."
+            else "Unexpected number of APK signing certificates."
+        )
+        val digest = MessageDigest.getInstance("SHA-256").digest(signer.toByteArray())
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
+        // Never skip the signer comparison, even if the modern archive API is broken.
+        // The installed certificate is still obtained through the existing strict check.
+        require(digest == installedCertSha256()) { "APK signing certificate differs from this installation. Do not install this update." }
     }
     @Suppress("DEPRECATION")
     private fun install(file: File) {

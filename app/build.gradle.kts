@@ -29,7 +29,7 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = relayBuildCode
-        versionName = "0.1.19"
+        versionName = "0.1.20"
         buildConfigField("String", "UPDATE_REPO", "\"$relayRepo\"")
         buildConfigField("int", "TELEGRAM_API_ID", (relayApiId.toIntOrNull() ?: 0).toString())
         buildConfigField("String", "TELEGRAM_API_HASH", "\"$relayApiHash\"")

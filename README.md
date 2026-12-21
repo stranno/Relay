@@ -100,6 +100,12 @@ Install the first persistently signed build manually. The app checks for updates
 
 Relay selects a compatible ABI, downloads to a private cache, verifies declared size and SHA-256, APK package/version, non-debuggable status and the declared and actual signing certificate against the running app, then invokes Android's package installer. The user must confirm installation and may need to enable installation from this source. No silent installation. A failed or interrupted download is not installed. The rolling tag may briefly expose mixed assets during upload; the manifest is uploaded last and verification rejects mismatches. Retry after publication completes. In-app updates have been reported working; further testing across devices and release channels is recommended.
 
+### Troubleshooting APK certificate inspection
+
+On some Android firmware the modern archive-signature API can return no certificate even for a correctly signed APK. Starting with v0.1.20, Relay requests both compatible certificate-reading flags and still requires exactly one APK signer matching the installed certificate, in addition to the existing checksum, package and version verification. It distinguishes missing certificate information from a genuine mismatch. See Android issues [159537841](https://issuetracker.google.com/issues/159537841) and [243324820](https://issuetracker.google.com/issues/243324820).
+
+If v0.1.18 or v0.1.19 rejects an otherwise valid update with the old generic signing-certificate message, verify the official new APK's checksum and signing certificate using [RELEASING.md](RELEASING.md) and install it over the existing installation using the Android installer. Do not uninstall, change the signing key, or proceed with an unexpected signer. Test the next in-app update once v0.1.20 or newer is installed.
+
 ### Troubleshooting HTTP 404
 
 - The repository must be public for anonymous in-app update checks. Changing visibility alone does not publish an APK. GitHub Actions artifacts are not GitHub Releases assets.
