@@ -48,6 +48,7 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.PlayerView
 import relay.core.Piece
 import relay.core.BufferPolicy
+import relay.core.StartupProbe
 import relay.core.PieceMap
 import relay.core.VirtualMedia
 import relay.core.remainingPlaybackMs
@@ -61,9 +62,10 @@ import java.io.EOFException
 import java.io.IOException
 
 @OptIn(UnstableApi::class)
-class VirtualDataSource(private val media: VirtualMedia, private val head: ReadHead): BaseDataSource(true) {
+class VirtualDataSource(private val media: VirtualMedia, private val head: ReadHead, private val startup: StartupProbe): BaseDataSource(true) {
     private var pos = 0L; private var remaining = 0L; private var opened = false; private var currentUri: Uri? = null
     override fun open(dataSpec: DataSpec): Long {
+        if (startup.collecting) startup.opened(android.os.SystemClock.elapsedRealtime())
         transferInitializing(dataSpec)
         pos = dataSpec.position; if(pos > media.size) throw EOFException("Seek beyond stream")
         remaining = if(dataSpec.length == C.LENGTH_UNSET.toLong()) media.size-pos else minOf(dataSpec.length,media.size-pos)
@@ -415,7 +417,8 @@ class PlayerActivity: Activity() {
         super.onStart(); val m = map ?: return
         if (player != null || isFinishing) return
         played = false; completedSaved = false; lastSaved = resume; lastSavedAt = android.os.SystemClock.elapsedRealtime(); lastUploadAt = lastSavedAt
-        val r = TdRangeReader(this,recycleCache = playbackPrefs.getBoolean("limitCache",true), aggressive = playbackPrefs.getBoolean("legacyCache",false)); reader = r; val source = VirtualMedia(m,r); media = source
+        val startup = StartupProbe(android.os.SystemClock.elapsedRealtime())
+        val r = TdRangeReader(this,startup,recycleCache = playbackPrefs.getBoolean("limitCache",true), aggressive = playbackPrefs.getBoolean("legacyCache",false)); reader = r; val source = VirtualMedia(m,r); media = source
         val am = getSystemService(ActivityManager::class.java)
         val info = ActivityManager.MemoryInfo()
         am?.getMemoryInfo(info)
@@ -430,7 +433,7 @@ class PlayerActivity: Activity() {
             else DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
         val p = ExoPlayer.Builder(this,renderers).setLoadControl(buffers).build(); player = p; view.player = p
         val head = ReadHead()
-        val d = PlaybackDiagnostics(this, m, head, r, preferFfmpeg); diagnostics = d; d.visible = debug && !isInPictureInPictureMode
+        val d = PlaybackDiagnostics(this, m, head, r, preferFfmpeg, startup); diagnostics = d; d.visible = debug && !isInPictureInPictureMode
         p.addAnalyticsListener(d); p.addListener(d)
         p.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) { updatePip() }
@@ -438,8 +441,8 @@ class PlayerActivity: Activity() {
         p.addListener(object:Player.Listener { override fun onPlayerError(error:PlaybackException) { android.app.AlertDialog.Builder(this@PlayerActivity).setTitle("Playback error").setMessage(error.message + "\n" + (error.cause?.message ?: "")).setPositiveButton("Close") { _,_ -> finish() }.show() } })
         val uri = Uri.Builder().scheme("relay").authority("stream").appendPath(name).build()
         val item = MediaItem.fromUri(uri)
-        p.setMediaSource(ProgressiveMediaSource.Factory(DataSource.Factory { VirtualDataSource(source, head) }).createMediaSource(item),resume)
-        p.playWhenReady = playWhenReady; p.prepare(); updatePip(); handler.post(ticker)
+        p.setMediaSource(ProgressiveMediaSource.Factory(DataSource.Factory { VirtualDataSource(source, head, startup) }).createMediaSource(item),resume)
+        p.playWhenReady = playWhenReady; d.markPrepare(); p.prepare(); updatePip(); handler.post(ticker)
     }
     private fun checkpoint(p: ExoPlayer, flush: Boolean) {
         val ended = p.playbackState == Player.STATE_ENDED

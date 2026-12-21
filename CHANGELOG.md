@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.21 — Startup diagnostics
+
+- Trace player preparation, first source open/byte, track discovery, audio/video decoder initialization, READY, initial playback and buffer at READY on a common monotonic clock. Capture reader bytes and app UID receive delta at the first-frame callback.
+- Record startup GetFile count/latency and the first four TDLib range acknowledgement/first-data delays. Freeze reader counters at first frame and keep detailed range offsets in local timing logs. No new requests, no additional media buffers, and no changes to buffering, cache or FFmpeg selection.
+- Document confirmed Fire TV and RG Cube E-AC-3 fallback playback and the reported Fire TV startup latency discrepancy. Add three JVM checks for startup instrumentation.
+
 ## 0.1.20 — Android updater certificate compatibility
 
 - Request both modern and legacy certificate-reading flags when inspecting a downloaded APK. Use the modern current-signer result whenever available, falling back only to legacy certificate metadata where necessary; require exactly one signer with the same SHA-256 fingerprint as the installed app. Preserve all manifest, checksum, package, version and Android-installer checks.

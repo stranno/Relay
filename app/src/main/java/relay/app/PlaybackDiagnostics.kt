@@ -16,6 +16,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.CodecSpecificDataUtil
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.decoder.ffmpeg.FfmpegLibrary
@@ -24,6 +25,7 @@ import androidx.media3.exoplayer.analytics.AnalyticsListener
 import relay.core.PieceMap
 import relay.core.RebufferStats
 import relay.core.ReceiveRate
+import relay.core.StartupProbe
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -33,7 +35,7 @@ import java.util.concurrent.TimeUnit
 class ReadHead { @Volatile var position = -1L }
 
 @OptIn(UnstableApi::class)
-class PlaybackDiagnostics(context: Context, private val map: PieceMap, val head: ReadHead, private val reader: TdRangeReader, private val preferFfmpeg: Boolean) : AnalyticsListener, Player.Listener, AutoCloseable {
+class PlaybackDiagnostics(context: Context, private val map: PieceMap, val head: ReadHead, private val reader: TdRangeReader, private val preferFfmpeg: Boolean, private val startup: StartupProbe) : AnalyticsListener, Player.Listener, AutoCloseable {
     private val dir = File(context.filesDir, "tdlib/files")
     private val audioManager = context.getSystemService(AudioManager::class.java)
     // The FfmpegAudioRenderer checks availability through the same library loader.
@@ -48,15 +50,39 @@ class PlaybackDiagnostics(context: Context, private val map: PieceMap, val head:
     private var decoder = "—"
     private var decoderKind = "unknown"
     private var dropped = 0L
-    private val started = SystemClock.elapsedRealtime()
+    private val started = startup.startedAtMs
+    private val rxBaseline = runCatching { TrafficStats.getUidRxBytes(Process.myUid()) }.getOrDefault(-1L)
+    private var rxAtFrame: Long? = null
+    private var prepareMs: Long? = null
+    private var tracksMs: Long? = null
+    private var videoInitAtMs: Long? = null
+    private var audioInitAtMs: Long? = null
+    private var readyMs: Long? = null
+    private var readyBufferedMs: Long? = null
+    private var playingMs: Long? = null
     private var firstFrameMs: Long? = null
+    private fun sinceStart(): Long = startup.elapsed(SystemClock.elapsedRealtime())
+    fun markPrepare() { if (prepareMs == null) prepareMs = sinceStart() }
+    override fun onTracksChanged(tracks: Tracks) {
+        if (tracksMs == null && tracks.groups.isNotEmpty()) tracksMs = sinceStart()
+    }
+    override fun onIsPlayingChanged(isPlaying: Boolean) {
+        if (isPlaying && playingMs == null) playingMs = sinceStart()
+    }
     private var pendingSeekAt: Long? = null
     private var lastSeekMs: Long? = null
     private var seekCount = 0
     override fun onRenderedFirstFrame(eventTime: AnalyticsListener.EventTime, output: Any, renderTimeMs: Long) {
         if (firstFrameMs == null) {
-            firstFrameMs = (SystemClock.elapsedRealtime() - started).coerceAtLeast(0)
+            firstFrameMs = sinceStart()
+            val snap = startup.finish()
+            val rx = runCatching { TrafficStats.getUidRxBytes(Process.myUid()) }.getOrDefault(-1L)
+            rxAtFrame = (rx - rxBaseline).takeIf { rxBaseline >= 0 && rx >= rxBaseline }
             android.util.Log.i("RelayTiming", "first_frame_ms=$firstFrameMs mode=${reader.cacheMode} cache_wait_ms=${reader.cacheWaitMs} ranges=${reader.rangeRequests} recycles=${reader.recycleCount}")
+            android.util.Log.i("RelayTiming", "startup_io prepare_ms=$prepareMs open_ms=${snap.firstOpenMs} byte_ms=${snap.firstByteMs} tracks_ms=$tracksMs vdec_ms=$videoInitAtMs adec_ms=$audioInitAtMs ready_ms=$readyMs playing_ms=$playingMs read_bytes=${snap.bytesRead} uid_rx_bytes=$rxAtFrame opens=${snap.opens} get_file=${snap.getFileCount}/${snap.getFileMs}")
+            snap.ranges.forEach { range ->
+                android.util.Log.i("RelayTiming", "startup_range=${range.id} offset=${range.offset} sent_ms=${range.sentMs} ack_ms=${range.ackMs} data_ms=${range.firstDataMs}")
+            }
         }
     }
     @Volatile var visible = false
@@ -84,6 +110,7 @@ class PlaybackDiagnostics(context: Context, private val map: PieceMap, val head:
         }, 0, 2, TimeUnit.SECONDS)
     }
     override fun onVideoDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
+        if (videoInitAtMs == null) videoInitAtMs = sinceStart()
         decoder = decoderName
         decoderKind = if (Build.VERSION.SDK_INT >= 29) runCatching {
             val info = MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos.firstOrNull { it.name == decoderName }
@@ -94,6 +121,7 @@ class PlaybackDiagnostics(context: Context, private val map: PieceMap, val head:
         if (decoder == decoderName) { decoder = "—"; decoderKind = "unknown" }
     }
     override fun onAudioDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
+        if (audioInitAtMs == null) audioInitAtMs = sinceStart()
         audioDecoder = decoderName
         audioInitMs = initializationDurationMs
     }
@@ -115,6 +143,11 @@ class PlaybackDiagnostics(context: Context, private val map: PieceMap, val head:
         if (reason == Player.DISCONTINUITY_REASON_SEEK) pendingSeekAt = SystemClock.elapsedRealtime()
     }
     override fun onEvents(player: Player, events: Player.Events) {
+        if (player.playbackState == Player.STATE_READY && readyMs == null) {
+            readyMs = sinceStart()
+            readyBufferedMs = player.totalBufferedDuration
+            android.util.Log.i("RelayTiming", "startup_ready_ms=$readyMs ready_buffer_ms=$readyBufferedMs")
+        }
         if (player.playbackState == Player.STATE_READY) pendingSeekAt?.let { start ->
             lastSeekMs = (SystemClock.elapsedRealtime() - start).coerceAtLeast(0); seekCount++; pendingSeekAt = null
             android.util.Log.i("RelayTiming", "seek_ready_ms=$lastSeekMs count=$seekCount mode=${reader.cacheMode} cache_wait_ms=${reader.cacheWaitMs} ranges=${reader.rangeRequests} recycles=${reader.recycleCount}")
@@ -158,6 +191,16 @@ class PlaybackDiagnostics(context: Context, private val map: PieceMap, val head:
             appendLine("Part (read) ${part ?: "—"}/${map.pieces.size} · ${map.size / 1000000} MB · avg file ${f(totalMbps)} Mbps")
             appendLine(readerStatus)
             appendLine("First frame ${firstFrameMs?.let { "$it ms" } ?: "—"} · seek ready ${lastSeekMs?.let { "$it ms" } ?: "—"} ($seekCount)")
+            val start = startup.snapshot()
+            appendLine("Start ms: prep ${ms(prepareMs)} · open ${ms(start.firstOpenMs)} · byte ${ms(start.firstByteMs)} · tracks ${ms(tracksMs)}")
+            appendLine("At ms: Vdec ${ms(videoInitAtMs)} · Adec ${ms(audioInitAtMs)} · ready ${ms(readyMs)} · play ${ms(playingMs)}")
+            appendLine("Start read ${start.bytesRead / 1024} KiB · RX ${rxAtFrame?.let { (it / 1024).toString() } ?: "—"} KiB · ready buf ${ms(readyBufferedMs)} ms")
+            appendLine("Start I/O: opens ${start.opens} · GetFile ${start.getFileCount}/${start.getFileMs}ms · ranges ${start.rangeCount}")
+            if (start.ranges.isNotEmpty()) {
+                appendLine("R ack/data ms: " + start.ranges.joinToString(" · ") { range ->
+                    "${range.id}:${ms(range.ackMs?.minus(range.sentMs))}/${ms(range.firstDataMs?.minus(range.sentMs))}"
+                })
+            }
             appendLine("Cache ${reader.cacheMode} · ranges ${reader.rangeRequests} · recycle ${reader.recycleCount} · cache wait ${reader.cacheWaitMs} ms")
             appendLine("TDLib files (allocated) ${s.disk?.div(1048576) ?: "—"} MiB")
             appendLine("Buffer ${f(p.totalBufferedDuration / 1000.0)} s · $state")
@@ -184,6 +227,7 @@ class PlaybackDiagnostics(context: Context, private val map: PieceMap, val head:
         AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_ACCESSORY -> "USB"
         else -> "type $type"
     }
+    private fun ms(value: Long?): String = value?.toString() ?: "—"
     private fun f(n: Double?): String = n?.let { String.format(Locale.US, "%.1f", it) } ?: "—"
     private fun bitrate(format: Format?): String = format?.averageBitrate?.takeIf { it > 0 }?.let { "${f(it / 1000000.0)} Mbps" } ?: "—"
     private fun profile(format: Format?): String {

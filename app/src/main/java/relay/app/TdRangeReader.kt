@@ -4,6 +4,7 @@ import org.drinkless.tdlib.TdApi
 import android.content.Context
 import android.os.SystemClock
 import relay.core.StreamCachePolicy
+import relay.core.StartupProbe
 import java.io.File
 import relay.core.Piece
 import relay.core.RangeReader
@@ -12,7 +13,7 @@ import java.io.RandomAccessFile
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Single consumer; no duplicated RAM cache. TDLib owns its on-disk files. */
-class TdRangeReader(context: Context, private val recycleCache: Boolean = true,
+class TdRangeReader(context: Context, private val startup: StartupProbe, private val recycleCache: Boolean = true,
                     private val window: Long = 16L * 1024 * 1024, private val aggressive: Boolean = false) : RangeReader {
     private val cacheRoot = File(context.applicationContext.filesDir,"tdlib/files")
     private val client = Telegram.cacheClient()
@@ -71,7 +72,9 @@ class TdRangeReader(context: Context, private val recycleCache: Boolean = true,
             var state = local
             var bytes = state?.let { available(it,position,piece.fileSize) } ?: 0L
             if (bytes <= 0) {
+                val queryStarted = if (startup.collecting) SystemClock.elapsedRealtime() else null
                 state = (Telegram.call(TdApi.GetFile(piece.fileId)) { closed.get() } as TdApi.File).local; local = state
+                queryStarted?.let { startup.queried(SystemClock.elapsedRealtime() - it) }
                 bytes = available(state,position,piece.fileSize)
             }
             if (bytes > 0 && state != null) {
@@ -80,6 +83,10 @@ class TdRangeReader(context: Context, private val recycleCache: Boolean = true,
                     val h = handle!!; h.seek(position)
                     val n = h.read(target,offset,minOf(desired.toLong(),bytes).toInt())
                     if (n > 0) {
+                        if (startup.collecting) {
+                            val rangeId = rangeRequests.takeIf { position >= requestedStart && position < requestedEnd }
+                            startup.read(n, rangeId, SystemClock.elapsedRealtime())
+                        }
                         val tick = System.nanoTime()
                         if (tick - lastStatus >= 500_000_000L) { status = "File ${piece.fileId} / byte ${position + n} · downloaded ${state.downloadedSize / 1048576} MiB"; lastStatus = tick }
                         return n
@@ -108,7 +115,9 @@ class TdRangeReader(context: Context, private val recycleCache: Boolean = true,
                 val limit = minOf(window, piece.fileSize-position)
                 if (limit <= 0) throw IOException("Invalid file range")
                 rangeRequests++
+                if (startup.collecting) startup.requested(rangeRequests, position, SystemClock.elapsedRealtime())
                 local = (Telegram.call(TdApi.DownloadFile(piece.fileId,32,position,limit,false)) { closed.get() } as TdApi.File).local
+                if (startup.collecting) startup.acknowledged(rangeRequests, SystemClock.elapsedRealtime())
                 requestedStart = position; requestedEnd = position+limit; lastRequest = now
                 status = "Buffering file ${piece.fileId} @ $position"
             }

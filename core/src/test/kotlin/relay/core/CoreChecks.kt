@@ -269,5 +269,34 @@ fun main() {
         check(p.databaseAction(false,false,false) == SessionKeyPolicy.Action.GENERATE)
         check(!p.mayCreateWrappingKey(true) && p.mayCreateWrappingKey(false))
     }
+    test("startup probe records range ACK, first data and freezes I/O at first frame") {
+        val p = StartupProbe(1000)
+        p.opened(1010); p.queried(4); p.requested(1, 0, 1020); p.acknowledged(1, 1027)
+        p.read(65536, 1, 1120); p.read(4096, 1, 1130)
+        val before = p.finish()
+        check(!p.collecting && before.firstOpenMs == 10L && before.firstByteMs == 120L)
+        check(before.bytesRead == 69632L && before.getFileCount == 1 && before.getFileMs == 4L)
+        check(before.ranges.single() == StartupProbe.Range(1, 0, 20, 27, 120))
+        p.opened(1200); p.queried(99); p.requested(2, 8192, 1210)
+        p.acknowledged(1, 1220); p.read(1024, 1, 1230)
+        check(p.snapshot() == before && p.finish() == before)
+    }
+    test("startup probe distinguishes cached reads and captures new opens without fictitious ranges") {
+        val p = StartupProbe(500)
+        p.opened(515); p.read(2048, null, 525); p.opened(550); p.read(1024, null, 560)
+        val s = p.snapshot()
+        check(s.firstOpenMs == 15L && s.firstByteMs == 25L && s.opens == 2 && s.bytesRead == 3072L)
+        check(s.rangeCount == 0 && s.ranges.isEmpty() && s.getFileCount == 0)
+    }
+    test("startup probe caps retained range details and leaves unavailable timings unset") {
+        val p = StartupProbe(100)
+        repeat(10) { i -> p.requested(i + 1, i.toLong() * 4096, 101L + i) }
+        p.acknowledged(1, 120); p.read(0, 2, 125); p.read(123, 10, 130)
+        val s = p.finish()
+        check(s.rangeCount == 10 && s.ranges.size == 4 && s.ranges.last().id == 4)
+        check(s.ranges.first().ackMs == 20L && s.ranges.first().firstDataMs == null)
+        check(s.firstOpenMs == null && s.firstByteMs == 30L && s.bytesRead == 123L)
+        check(s.ranges[1].ackMs == null && s.ranges[1].firstDataMs == null)
+    }
     println("$passed checks passed")
 }
