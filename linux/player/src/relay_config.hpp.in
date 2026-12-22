@@ -1,0 +1,3 @@
+#pragma once
+#define RELAY_API_ID @RELAY_API_ID@
+#define RELAY_API_HASH "@RELAY_API_HASH@"

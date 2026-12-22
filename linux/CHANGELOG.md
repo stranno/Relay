@@ -1,5 +1,13 @@
 # Linux experimental changelog
 
+## Relay Linux 0.3.0 (experimental)
+
+- Introduce native SDL2 navigation, Telegram QR login and basic 2FA entry.
+- List main chats, forum topics, and the first video/document search results.
+- Serve a selected individual video over session-local HTTP byte ranges to MPV.
+- Add a dedicated AArch64 Actions artifact workflow and range unit test.
+- Provide playback controls and basic diagnostics; no multipart support yet.
+
 ## Relay Playback Probe 0.2.1
 
 - Avoid the unsupported MPV OSC flag in the Smart Pro KNULLI build.

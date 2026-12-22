@@ -1,0 +1,89 @@
+name: Relay Linux experimental
+on:
+  push:
+    branches: [experimental/linux-portmaster]
+    paths:
+      - 'linux/player/**'
+      - '.github/workflows/relay-linux-experimental.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: relay-linux-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    if: github.ref_name == 'experimental/linux-portmaster'
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 90
+    env:
+      TDLIB_REF: efc8bd090f5e26358dab9019714202c79ce5723e
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build gperf libssl-dev zlib1g-dev libsdl2-dev libsdl2-ttf-dev libqrencode-dev nlohmann-json3-dev fonts-dejavu-core zip
+      - name: Cache pinned TDLib runtime
+        id: td-cache
+        uses: actions/cache@v4
+        with:
+          path: .relay-tdlib-runtime
+          key: tdjson-ubuntu2204-arm64-${{ env.TDLIB_REF }}-v1
+      - name: Build pinned TDLib
+        if: steps.td-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/tdlib" .relay-tdlib-runtime
+          git -C "$RUNNER_TEMP/tdlib" init
+          git -C "$RUNNER_TEMP/tdlib" remote add origin https://github.com/tdlib/td.git
+          git -C "$RUNNER_TEMP/tdlib" fetch --depth 1 origin "$TDLIB_REF"
+          git -C "$RUNNER_TEMP/tdlib" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/tdlib" rev-parse HEAD)" = "$TDLIB_REF"
+          cmake -S "$RUNNER_TEMP/tdlib" -B "$RUNNER_TEMP/td-build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DTD_ENABLE_LTO=OFF -DTD_ENABLE_JNI=OFF
+          cmake --build "$RUNNER_TEMP/td-build" --target tdjson --parallel 2
+          td_lib=$(find "$RUNNER_TEMP/td-build" -type f -name 'libtdjson.so*' -print -quit)
+          test -n "$td_lib"
+          cp "$td_lib" .relay-tdlib-runtime/libtdjson.so
+          cp "$RUNNER_TEMP/tdlib/LICENSE_1_0.txt" .relay-tdlib-runtime/TDLib-LICENSE.txt
+          strip --strip-unneeded .relay-tdlib-runtime/libtdjson.so
+      - name: Configure Relay
+        env:
+          RELAY_API_ID: ${{ secrets.RELAY_API_ID }}
+          RELAY_API_HASH: ${{ secrets.RELAY_API_HASH }}
+        run: cmake -S linux/player -B "$RUNNER_TEMP/relay-build" -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - name: Build and test
+        run: |
+          cmake --build "$RUNNER_TEMP/relay-build" --parallel 2
+          ctest --test-dir "$RUNNER_TEMP/relay-build" --output-on-failure
+      - name: Package PortMaster-style ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          pkg="$RUNNER_TEMP/relay-package"
+          mkdir -p "$pkg/relay-linux/lib" "$pkg/relay-linux/licenses" dist-linux
+          cp 'linux/player/portmaster/Relay Linux.sh' "$pkg/"
+          cp linux/player/portmaster/relay-linux/README.txt "$pkg/relay-linux/"
+          cp "$RUNNER_TEMP/relay-build/relay-linux" "$pkg/relay-linux/"
+          strip --strip-unneeded "$pkg/relay-linux/relay-linux"
+          cp .relay-tdlib-runtime/libtdjson.so "$pkg/relay-linux/lib/"
+          cp .relay-tdlib-runtime/TDLib-LICENSE.txt "$pkg/relay-linux/licenses/"
+          cp -L /usr/lib/aarch64-linux-gnu/libqrencode.so.4 "$pkg/relay-linux/lib/"
+          cp /usr/share/doc/libqrencode4/copyright "$pkg/relay-linux/licenses/qrencode.txt"
+          cp /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf "$pkg/relay-linux/font.ttf"
+          cp /usr/share/doc/fonts-dejavu-core/copyright "$pkg/relay-linux/licenses/DejaVu.txt"
+          cp /usr/share/doc/nlohmann-json3-dev/copyright "$pkg/relay-linux/licenses/nlohmann-json.txt"
+          if test -f LICENSE; then cp LICENSE "$pkg/relay-linux/licenses/Relay-LICENSE.txt"; fi
+          chmod +x "$pkg/Relay Linux.sh" "$pkg/relay-linux/relay-linux"
+          test "$(readelf -h "$pkg/relay-linux/relay-linux" | grep -c AArch64)" -eq 1
+          export LD_LIBRARY_PATH="$pkg/relay-linux/lib"
+          ldd "$pkg/relay-linux/relay-linux"
+          ldd "$pkg/relay-linux/lib/libtdjson.so"
+          (cd "$pkg"; zip -q -r "$GITHUB_WORKSPACE/dist-linux/relay-linux-v0.3.0-aarch64.zip" .)
+          sha256sum dist-linux/relay-linux-v0.3.0-aarch64.zip > dist-linux/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: relay-linux-v0.3.0-aarch64
+          path: dist-linux/
+          if-no-files-found: error

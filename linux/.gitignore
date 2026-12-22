@@ -3,3 +3,4 @@
 __pycache__/
 /portmaster/relay-playback-probe/relay-playback-report.txt
 /portmaster/relay-playback-probe/samples/
+/player/build/

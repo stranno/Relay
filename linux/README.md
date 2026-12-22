@@ -90,3 +90,38 @@ before enabling optional diagnostics, and keep the existing samples.
 A hotfix-only ZIP can overwrite the probe script and README without
 replacing the MP4s. The volume is increased slightly to make the quiet
 synthetic tone easier to hear.
+
+## Stage 2: Relay Linux 0.3.0 (first networked prototype)
+
+A native C++17 SDL2/SDL_ttf client with QR login, chats and forum topics,
+one page of individual videos and video documents, and local MPV
+integration. The AArch64 workflow is restricted to this experimental
+branch; Android is not modified. It compiles the pinned upstream TDLib
+revision on a GitHub-hosted Ubuntu 22.04 ARM runner and packages the
+needed TDLib and QR library alongside Relay. The display, TTF, audio and
+MPV runtime come from KNULLI.
+
+The workflow uses the existing RELAY_API_ID/RELAY_API_HASH secrets; as
+in Android, these application credentials are embedded in the binary
+and can be extracted. They do not authenticate a Telegram account.
+A build without them can start but cannot sign in.
+
+Get the Relay Linux experimental Actions artifact (the inner ZIP), extract
+it into the SHARE partition's roms/ports directory, refresh the game
+list and launch Relay Linux. See the package README for input, session
+storage, diagnostics and the current limitations.
+
+For now streaming is limited to individual files of known size. An
+ephemeral listener bound to loopback serves one selected video only; it
+validates single HTTP byte ranges and reads downloaded data using TDLib.
+Download windows are 16 MiB, with up to 256 KiB read per request. The
+initial client retains the temporary TDLib file during playback, which
+may grow to the full file size; it requests local deletion after playback.
+It does not expose a LAN service, send Telegram messages, upload progress,
+or support binary multipart files yet.
+
+The account database is encrypted with a randomly generated key stored
+alongside it on the device; Linux has no Android Keystore equivalent.
+Do not share the database, cached media, session.key or an SD card with
+a logged-in session. Revocation is available in Telegram Devices.
+The first implementation supports QR and common ASCII 2FA passwords.
