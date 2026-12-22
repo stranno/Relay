@@ -8,6 +8,7 @@
 #include <sys/un.h>
 #include <signal.h>
 #include <iostream>
+#include <sstream>
 
 extern char **environ;
 using namespace relay;
@@ -16,6 +17,7 @@ enum class Key{None,Up,Down,Left,Right,A,B,X,Y,Start};
 struct Controls {
     SDL_GameController* ctrl=nullptr;SDL_Joystick* joy=nullptr;
     int xdir=0,ydir=0;
+    bool nintendo=true;
     Controls(){
         SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS,"1");
         if(SDL_Init(SDL_INIT_EVENTS|SDL_INIT_JOYSTICK|SDL_INIT_GAMECONTROLLER))
@@ -44,14 +46,14 @@ struct Controls {
                 case SDL_CONTROLLER_BUTTON_DPAD_DOWN:return Key::Down;
                 case SDL_CONTROLLER_BUTTON_DPAD_LEFT:return Key::Left;
                 case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:return Key::Right;
-                case SDL_CONTROLLER_BUTTON_A:return Key::A;case SDL_CONTROLLER_BUTTON_B:return Key::B;
+                case SDL_CONTROLLER_BUTTON_A:return nintendo?Key::B:Key::A;case SDL_CONTROLLER_BUTTON_B:return nintendo?Key::A:Key::B;
                 case SDL_CONTROLLER_BUTTON_X:return Key::X;case SDL_CONTROLLER_BUTTON_Y:return Key::Y;
                 case SDL_CONTROLLER_BUTTON_START:return Key::Start;default:break;
             }
         }
         if(!ctrl&&e.type==SDL_JOYBUTTONDOWN){
             switch(e.jbutton.button){
-                case 0:return Key::A;case 1:return Key::B;case 2:return Key::X;case 3:return Key::Y;
+                case 0:return nintendo?Key::B:Key::A;case 1:return nintendo?Key::A:Key::B;case 2:return Key::X;case 3:return Key::Y;
                 case 7:case 9:return Key::Start;default:break;
             }
         }
@@ -109,7 +111,7 @@ public:
     }
     void clear(const std::string& head) {
         SDL_SetRenderDrawColor(r,13,18,24,255);SDL_RenderClear(r);
-        rect(0,0,960,55,{25,35,46,255});text("Relay Linux 0.3.0",20,10,480,2);
+        rect(0,0,960,55,{25,35,46,255});text("Relay Linux 0.3.1",20,10,480,2);
         text(head,490,15,450,0,{127,208,186,255});
     }
     void present(){SDL_RenderPresent(r);}
@@ -136,41 +138,126 @@ public:
         present();
     }
 };
-J ipc(const std::string& sock,J command) {
-    int fd=socket(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0);if(fd<0)return error();
-    timeval timeout{0,160000};
+// One connection and one bounded response collection per diagnostic sample.
+std::map<int,J> ipc_batch(const std::string& sock,const std::vector<J>& commands) {
+    std::map<int,J> results;
+    int fd=socket(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0);if(fd<0)return results;
+    timeval timeout{0,180000};
     setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof(timeout));
     setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&timeout,sizeof(timeout));
     sockaddr_un a{};a.sun_family=AF_UNIX;
-    if(sock.size()>=sizeof(a.sun_path)){close(fd);return error();}
+    if(sock.size()>=sizeof(a.sun_path)){close(fd);return results;}
     std::copy(sock.begin(),sock.end(),a.sun_path);
-    if(connect(fd,reinterpret_cast<sockaddr*>(&a),sizeof(a))){close(fd);return error();}
-    std::string payload=J{{"command",command},{"request_id",1}}.dump()+"\n";
+    if(connect(fd,reinterpret_cast<sockaddr*>(&a),sizeof(a))){close(fd);return results;}
+    std::string payload;
+    for(size_t i=0;i<commands.size();++i)payload+=J{{"command",commands[i]},{"request_id",i+1}}.dump()+"\n";
     size_t off=0;
-    while(off<payload.size()){auto n=send(fd,payload.data()+off,payload.size()-off,MSG_NOSIGNAL);if(n<=0){close(fd);return error();}off+=n;}
-    std::string msg;char buf[512];
-    while(msg.size()<8192) {
+    while(off<payload.size()){auto n=send(fd,payload.data()+off,payload.size()-off,MSG_NOSIGNAL);if(n<=0){close(fd);return results;}off+=n;}
+    std::string msg;char buf[4096];
+    auto deadline=std::chrono::steady_clock::now()+220ms;
+    while(msg.size()<65536&&results.size()<commands.size()&&std::chrono::steady_clock::now()<deadline) {
         auto n=recv(fd,buf,sizeof(buf),0);if(n<=0)break;msg.append(buf,n);
         size_t end;
         while((end=msg.find('\n'))!=std::string::npos){
-            try{auto j=J::parse(msg.substr(0,end));if(j.value("request_id",0)==1){close(fd);return j;}}catch(...){}
+            try{
+                auto j=J::parse(msg.substr(0,end));
+                int id=j.value("request_id",0);
+                if(id>0&&static_cast<size_t>(id)<=commands.size())results[id]=std::move(j);
+            }catch(...){}
             msg.erase(0,end+1);
         }
     }
-    close(fd);return error();
+    close(fd);return results;
 }
-std::string getprop(const std::string& sock,const char* key) {
-    auto r=ipc(sock,J::array({"get_property",key}));
-    if(!r.contains("data"))return "?";
-    return r["data"].is_string()?r["data"].get<std::string>():r["data"].dump();
+J ipc(const std::string& sock,J command) {
+    auto results=ipc_batch(sock,{std::move(command)});
+    return results.count(1)?results.at(1):error();
 }
-std::string play(Td& td,const Row& row,Screen& screen,Controls& controls,const std::filesystem::path& state) {
-    Stream server(td,row.file,row.size);
+std::map<std::string,std::string> properties(const std::string& sock) {
+    const std::vector<std::string> keys={"hwdec-current","current-vo","video-format","video-params/pixelformat",
+        "frame-drop-count","decoder-frame-drop-count","playback-time","avsync","demuxer-cache-duration","paused-for-cache"};
+    std::vector<J> requests;
+    for(auto& k:keys)requests.push_back(J::array({"get_property",k}));
+    auto results=ipc_batch(sock,requests);
+    std::map<std::string,std::string> props;
+    for(size_t i=0;i<keys.size();++i){
+        auto it=results.find(static_cast<int>(i+1));
+        props[keys[i]]="?";
+        if(it!=results.end()&&it->second.contains("data")){
+            const auto& d=it->second["data"];props[keys[i]]=d.is_string()?d.get<std::string>():d.dump();
+        }
+    }
+    return props;
+}
+struct Proc {
+    int64_t ticks=-1,rss_kib=-1;
+};
+Proc proc_stats(pid_t pid) {
+    Proc p;
+    std::ifstream in("/proc/"+std::to_string(pid)+"/stat");
+    std::string line;
+    if(std::getline(in,line)){
+        auto end=line.rfind(')');
+        if(end!=std::string::npos){
+            std::istringstream fields(line.substr(end+1));std::string token;
+            int64_t u=-1,s=-1;
+            for(int n=3;n<=15&&fields>>token;++n){
+                try{if(n==14)u=std::stoll(token);if(n==15)s=std::stoll(token);}catch(...){}
+            }
+            if(u>=0&&s>=0)p.ticks=u+s;
+        }
+    }
+    std::ifstream status("/proc/"+std::to_string(pid)+"/status");
+    while(std::getline(status,line))if(line.rfind("VmRSS:",0)==0){std::istringstream rss(line.substr(6));rss>>p.rss_kib;break;}
+    return p;
+}
+std::string cpu_percent(Proc a,Proc b,double seconds) {
+    long hz=sysconf(_SC_CLK_TCK);
+    if(a.ticks<0||b.ticks<a.ticks||seconds<=0||hz<=0)return "?";
+    return std::to_string(static_cast<int>(100.0*(b.ticks-a.ticks)/hz/seconds))+"%";
+}
+std::string rss(Proc a){return a.rss_kib<0?"?":std::to_string(a.rss_kib/1024)+" MiB";}
+struct Settings {
+    bool nintendo=true,gpu=false,light=false;
+    void load(const std::filesystem::path& path) {
+        std::ifstream f(path);std::string line;
+        while(std::getline(f,line)){
+            if(line=="buttons=sdl")nintendo=false;
+            if(line=="renderer=gpu")gpu=true;
+            if(line=="profile=light")light=true;
+        }
+    }
+    bool save(const std::filesystem::path& path) const {
+        std::ofstream f(path,std::ios::trunc);
+        f<<"buttons="<<(nintendo?"nintendo":"sdl")<<"\nrenderer="<<(gpu?"gpu":"sdl")<<"\nprofile="<<(light?"light":"normal")<<"\n";
+        f.close();return bool(f);
+    }
+};
+std::string export_diagnostics(const std::filesystem::path& app,const std::filesystem::path& state) {
+    auto dest=app/"diagnostics";
+    std::error_code ec;
+    if(std::filesystem::is_symlink(std::filesystem::symlink_status(dest,ec)))return "Diagnostics folder must not be a symlink";
+    ec.clear();std::filesystem::create_directories(dest,ec);
+    if(ec)return "Unable to create diagnostics folder";
+    int count=0,failed=0;
+    for(const char* name:{"relay-launch.txt","playback.log","playback-dbg.txt","stream-trace.txt"}){
+        auto source=state/name;
+        if(!std::filesystem::is_regular_file(std::filesystem::symlink_status(source,ec))){ec.clear();continue;}
+        if(std::filesystem::is_symlink(std::filesystem::symlink_status(dest/name,ec))){++failed;continue;}
+        ec.clear();
+        if(std::filesystem::copy_file(source,dest/name,std::filesystem::copy_options::overwrite_existing,ec))++count;else ++failed;
+    }
+    return "Exported "+std::to_string(count)+" logs to relay-linux/diagnostics"+(failed?"; "+std::to_string(failed)+" failed":"");
+}
+std::string play(Td& td,const Row& row,Screen& screen,Controls& controls,const std::filesystem::path& state,const Settings& settings) {
+    Stream server(td,row.file,row.size,state/"stream-trace.txt");
     std::string sock="/tmp/relay-"+hex_token()+".sock";
     std::string log=(state/"playback.log").string();
-    std::vector<std::string> args={"mpv","--no-config","--hwdec=auto","--vo=sdl,","--fullscreen",
+    std::vector<std::string> args={"mpv","--no-config","--hwdec=auto",settings.gpu?"--vo=gpu,sdl,":"--vo=sdl,","--fullscreen",
         "--no-resume-playback","--save-position-on-quit=no","--no-input-terminal","--cache=yes",
-        "--cache-secs=8","--demuxer-max-bytes=24MiB","--demuxer-max-back-bytes=4MiB", "--input-ipc-server="+sock,server.url()};
+        "--cache-secs=8","--demuxer-max-bytes=24MiB","--demuxer-max-back-bytes=4MiB", "--input-ipc-server="+sock};
+    if(settings.light){args.push_back("--profile=fast");args.push_back("--audio-channels=stereo");}
+    args.push_back(server.url());
     std::vector<char*> argv;for(auto& a:args)argv.push_back(a.data());argv.push_back(nullptr);
     posix_spawn_file_actions_t actions;
     if(posix_spawn_file_actions_init(&actions))throw std::runtime_error("Cannot initialize MPV launch");
@@ -184,6 +271,9 @@ std::string play(Td& td,const Row& row,Screen& screen,Controls& controls,const s
     auto start=std::chrono::steady_clock::now(),last=start;
     std::string summary="Playing";bool quitting=false;auto quit_at=start;int status=0;
     std::ofstream dbg(state/"playback-dbg.txt",std::ios::trunc);
+    dbg<<"Relay Linux 0.3.1 | renderer requested="<<(settings.gpu?"gpu,sdl":"sdl")<<" | profile="<<(settings.light?"light":"normal")<<"\n";
+    auto previous_self=proc_stats(getpid()),previous_child=proc_stats(child);
+    bool first_playback=false;
     while(true) {
         auto reaped=waitpid(child,&status,WNOHANG);
         if(reaped==child)break;
@@ -201,16 +291,33 @@ std::string play(Td& td,const Row& row,Screen& screen,Controls& controls,const s
         if(quitting&&now-quit_at>2s)kill(child,SIGTERM);
         if(quitting&&now-quit_at>5s)kill(child,SIGKILL);
         if(now-last>2s&&!quitting){
-            summary="DBG | HW: "+getprop(sock,"hwdec-current")+" | dropped: "+getprop(sock,"frame-drop-count")+
-                " | streamed: "+human_size(static_cast<int64_t>(server.bytes.load()));
-            dbg<<summary<<" pos="<<getprop(sock,"playback-time")<<" avsync="<<getprop(sock,"avsync")<<"\n";
+            auto p=properties(sock);
+            auto self=proc_stats(getpid()),mpv=proc_stats(child);
+            double interval=std::chrono::duration<double>(now-last).count();
+            auto self_cpu=cpu_percent(previous_self,self,interval),mpv_cpu=cpu_percent(previous_child,mpv,interval);
+            previous_self=self;previous_child=mpv;
+            auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(now-start).count();
+            if(!first_playback){
+                try{if(std::stod(p["playback-time"])>0){
+                    dbg<<"First positive playback position at "<<elapsed<<" ms (sampled)\n";first_playback=true;
+                }}catch(...){}
+            }
+            summary="DBG | HW: "+p["hwdec-current"]+" | VO: "+p["current-vo"]+" | dropped: "+p["frame-drop-count"]+
+                "\nCPU MPV "+mpv_cpu+" Relay "+self_cpu+" | Cache "+p["demuxer-cache-duration"]+" s"+
+                "\nRead "+human_size(static_cast<int64_t>(server.bytes.load()))+" | Direct "+human_size(static_cast<int64_t>(server.direct_bytes.load()));
+            dbg<<"t="<<elapsed<<"ms "<<summary<<" pos="<<p["playback-time"]<<" avsync="<<p["avsync"]
+                <<" codec="<<p["video-format"]<<" pixfmt="<<p["video-params/pixelformat"]<<" dec_dropped="<<p["decoder-frame-drop-count"]
+                <<" paused_for_cache="<<p["paused-for-cache"]<<" rss_mpv="<<rss(mpv)<<" rss_relay="<<rss(self)
+                <<" bytes_total="<<server.bytes.load()<<" bytes_direct="<<server.direct_bytes.load()<<" first_block_ms="<<server.first_block_ms.load()
+                <<" requests="<<server.requests.load()<<" windows="<<server.windows.load()<<" prefix="<<server.prefix_queries.load()
+                <<" fallback_reads="<<server.fallback_reads.load()<<" wait_polls="<<server.wait_polls.load()<<" write_failures="<<server.write_failures.load()<<"\n";
             dbg.flush();last=now;
         }
         std::this_thread::sleep_for(30ms);
     }
     unlink(sock.c_str());
     screen.open();
-    return std::string(WIFEXITED(status)&&WEXITSTATUS(status)==0?"Playback finished. ":"Playback stopped. ")+summary;
+    return std::string(WIFEXITED(status)&&WEXITSTATUS(status)==0?"Playback finished. ":"Playback stopped. ")+summary.substr(0,summary.find('\n'));
 }
 std::string keyboard_chars(bool upper){
     return upper?"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*()-_+=.:/?":"abcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*()-_+=.:/?";
@@ -222,12 +329,14 @@ int main(int argc,char** argv){
     try{
         umask(077);
         std::filesystem::path app=argv[1],state=argv[2];
-        Controls controls;Screen screen(app);
+        Settings settings;settings.load(state/"settings.ini");
+        Controls controls;controls.nintendo=settings.nintendo;Screen screen(app);
         Td td(app/"lib/libtdjson.so",state);
         std::vector<Page> pages;std::vector<Row> parents;std::vector<int> selections;
         std::future<Page> task;
         int selected=0,kpos=0;bool running=true,upper=false,started=false,loading=false;
         std::string pwd,footer,previous_auth;
+        bool menu=false,confirm_exit=false;int menu_item=0;std::string menu_status;
         auto launch=[&](auto fn){loading=true;task=std::async(std::launch::async,std::move(fn));};
         auto refresh=[&]{
             if(pages.empty()||pages.size()==1)launch([&]{return chats(td);});
@@ -270,20 +379,42 @@ int main(int argc,char** argv){
                     if(loading)continue;
                     if(pages.empty())continue;
                     auto &p=pages.back();
+                    if(menu){
+                        if(k==Key::B||k==Key::Y){menu=false;continue;}
+                        if(k==Key::Up)menu_item=std::max(0,menu_item-1);
+                        if(k==Key::Down)menu_item=std::min(3,menu_item+1);
+                        if(k==Key::A||k==Key::Start||k==Key::Left||k==Key::Right){
+                            if(menu_item==3){
+                                if(k==Key::A||k==Key::Start)menu_status=export_diagnostics(app,state);
+                            }else{
+                                if(menu_item==0){settings.nintendo=!settings.nintendo;controls.nintendo=settings.nintendo;}
+                                if(menu_item==1)settings.gpu=!settings.gpu;
+                                if(menu_item==2)settings.light=!settings.light;
+                                menu_status=settings.save(state/"settings.ini")?"Settings saved":"Settings active; could not save";
+                            }
+                        }
+                        continue;
+                    }
+                    if(confirm_exit){
+                        if(k==Key::Start){running=false;break;}
+                        if(k!=Key::None){confirm_exit=false;footer.clear();}
+                        continue;
+                    }
+                    if(k==Key::Y){menu=true;menu_status.clear();continue;}
                     if(k==Key::Up&&selected>0)--selected;
                     if(k==Key::Down&&selected+1<(int)p.rows.size())++selected;
                     if(k==Key::Left)selected=std::max(0,selected-10);
                     if(k==Key::Right)selected=std::min(std::max(0,(int)p.rows.size()-1),selected+10);
                     if(k==Key::B){
-                        if(pages.size()==1){running=false;break;}
+                        if(pages.size()==1){confirm_exit=true;footer="START: exit Relay   A/B: cancel";continue;}
                         pages.pop_back();parents.pop_back();selected=selections.back();selections.pop_back();footer.clear();continue;
                     }
                     if(k==Key::X){replacing=true;refresh();continue;}
-                    if(k==Key::A&&selected<(int)p.rows.size()){
+                    if((k==Key::A||k==Key::Start)&&selected<(int)p.rows.size()){
                         Row row=p.rows[selected];
                         if(row.file){
                             screen.page(p,selected,td.status(),"Opening video... A: pause, B: return, Left/Right: seek, X: DBG");
-                            try{footer=play(td,row,screen,controls,state);}
+                            try{footer=play(td,row,screen,controls,state,settings);}
                             catch(...){if(!screen.valid())throw;footer="Playback error; check local log";}
                             SDL_FlushEvents(SDL_FIRSTEVENT,SDL_LASTEVENT);
                         }else{
@@ -296,7 +427,22 @@ int main(int argc,char** argv){
             if(!running)break;
             if(ready){
                 if(loading||pages.empty()){screen.clear("Telegram");screen.text("Loading...",24,128);screen.text(td.status(),24,480);screen.present();}
-                else screen.page(pages.back(),selected,td.status(),footer);
+                else if(menu){
+                    screen.clear("Settings");
+                    const std::vector<std::string> labels={
+                        std::string("A/B layout: ")+(settings.nintendo?"Nintendo":"SDL"),
+                        std::string("Renderer: ")+(settings.gpu?"GPU experiment (SDL fallback)":"SDL"),
+                        std::string("Playback profile: ")+(settings.light?"Light":"Normal"),
+                        "Export diagnostics"};
+                    for(int i=0;i<4;++i){
+                        int y=85+60*i;if(i==menu_item)screen.rect(10,y-4,940,43,{34,91,79,255});
+                        screen.text(labels[i],24,y);
+                    }
+                    screen.text("A / START: select   B / Y: back",24,447,915,1);
+                    screen.text("Export copies logs only; review media metadata before sharing.",24,470,915,1);
+                    screen.text(menu_status,24,515,915,1,{127,208,186,255});screen.present();
+                }
+                else screen.page(pages.back(),selected,"Y: settings | "+td.status(),footer);
             }else{
                 screen.clear("Sign in");
                 if(typ=="authorizationStateWaitOtherDeviceConfirmation"){

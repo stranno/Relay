@@ -80,10 +80,10 @@ jobs:
           export LD_LIBRARY_PATH="$pkg/relay-linux/lib"
           ldd "$pkg/relay-linux/relay-linux"
           ldd "$pkg/relay-linux/lib/libtdjson.so"
-          (cd "$pkg"; zip -q -r "$GITHUB_WORKSPACE/dist-linux/relay-linux-v0.3.0-aarch64.zip" .)
-          sha256sum dist-linux/relay-linux-v0.3.0-aarch64.zip > dist-linux/SHA256SUMS.txt
+          (cd "$pkg"; zip -q -r "$GITHUB_WORKSPACE/dist-linux/relay-linux-v0.3.1-aarch64.zip" .)
+          sha256sum dist-linux/relay-linux-v0.3.1-aarch64.zip > dist-linux/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: relay-linux-v0.3.0-aarch64
+          name: relay-linux-v0.3.1-aarch64
           path: dist-linux/
           if-no-files-found: error

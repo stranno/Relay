@@ -91,7 +91,7 @@ A hotfix-only ZIP can overwrite the probe script and README without
 replacing the MP4s. The volume is increased slightly to make the quiet
 synthetic tone easier to hear.
 
-## Stage 2: Relay Linux 0.3.0 (first networked prototype)
+## Stage 2: Relay Linux 0.3.1 (networked prototype)
 
 A native C++17 SDL2/SDL_ttf client with QR login, chats and forum topics,
 one page of individual videos and video documents, and local MPV
@@ -114,7 +114,12 @@ storage, diagnostics and the current limitations.
 For now streaming is limited to individual files of known size. An
 ephemeral listener bound to loopback serves one selected video only; it
 validates single HTTP byte ranges and reads downloaded data using TDLib.
-Download windows are 16 MiB, with up to 256 KiB read per request. The
+Download windows are 16 MiB, with up to 256 KiB read per block. The
+player confirms contiguous downloaded ranges through TDLib, then reads
+the local regular cache file directly. It falls back to TDLib's
+readFilePart API if the local path is not available or readable. It
+does not read beyond a confirmed range. IPC sampling is batched, and
+the local HTTP socket tolerates brief periods of reader backpressure. The
 initial client retains the temporary TDLib file during playback, which
 may grow to the full file size; it requests local deletion after playback.
 It does not expose a LAN service, send Telegram messages, upload progress,
@@ -125,3 +130,28 @@ alongside it on the device; Linux has no Android Keystore equivalent.
 Do not share the database, cached media, session.key or an SD card with
 a logged-in session. Revocation is available in Telegram Devices.
 The first implementation supports QR and common ASCII 2FA passwords.
+
+### Smart Pro playback and diagnostics
+
+The first on-device tests confirmed smooth software playback of a
+768x576 HEVC 8-bit/E-AC3 stereo clip for ten seconds; a 1080p HEVC
+10-bit/E-AC3 5.1 clip had extensive frame drops despite a full buffer.
+These are preliminary observations, not general codec support guarantees.
+
+Y opens settings. Nintendo A/B is the default; change to SDL if needed.
+At the chat-list root, B opens an exit confirmation and START confirms.
+The renderer is SDL by default. GPU is an experiment with SDL fallback;
+KNULLI's available GPU contexts are firmware-dependent, and GPU rendering
+does not enable hardware decoding. If GPU playback fails, restore SDL.
+The Light profile requests MPV's fast profile and stereo output, without
+transcoding or changing the source. Normal is the default.
+
+For comparisons, replay the same file with SDL + Normal, then change
+only the renderer or only the profile. X displays DBG; exported logs
+include CPU (100% = one core), RSS, decoder/rendering mode, dropped
+frames, cache duration, direct/fallback reads and HTTP range timings.
+Use Settings > Export diagnostics to copy the four allowed log files
+to SHARE/roms/ports/relay-linux/diagnostics/. Each playback overwrites
+the playback logs, so export and retain each test separately. Review
+media metadata before sharing; no account database or session key is
+copied. Neither Cedar nor multipart support is implemented yet.

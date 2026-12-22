@@ -23,22 +23,49 @@ int main(int argc,char** argv){
     char path[]="/tmp/relay-stream-test-XXXXXX";assert(mkdtemp(path));
     {
         Td td(argv[1],path);
-        Stream stream(td,1,1048576);
-        auto url=stream.url();
-        auto r=http(url,"HEAD","bytes=-10");
-        assert(r.find("206 Partial Content")!=std::string::npos);
-        assert(r.find("Content-Range: bytes 1048566-1048575/1048576")!=std::string::npos);
-        assert(r.substr(r.find("\r\n\r\n")+4).empty());
-        r=http(url,"GET","bytes=4096-409599");
-        assert(r.find("206 Partial Content")!=std::string::npos);
-        auto body=r.substr(r.find("\r\n\r\n")+4);
-        assert(body.size()==409600-4096);
-        for(size_t i=0;i<body.size();++i)assert(static_cast<unsigned char>(body[i])==(i+4096)%251);
-        r=http(url,"GET","bytes=1048576-");assert(r.find("416 Range Not Satisfiable")!=std::string::npos);
-        r=http(url,"GET","",true);assert(r.find("404 Not Found")!=std::string::npos);
-        r=http(url,"GET","bytes=0-31");body=r.substr(r.find("\r\n\r\n")+4);
-        assert(body.size()==32);for(size_t i=0;i<body.size();++i)assert(static_cast<unsigned char>(body[i])==i);
+        auto local=std::filesystem::path(path)/"files"/"test-media";
+        auto outside=std::filesystem::path(path)/"outside-cache";
+        for(auto p:{local,outside}){
+            std::ofstream out(p,std::ios::binary);
+            for(size_t i=0;i<1048576;++i)out.put(static_cast<char>(i%251));
+        }
+        setenv("RELAY_TEST_LOCAL_FILE",local.c_str(),1);
+        setenv("RELAY_TEST_OUTSIDE_FILE",outside.c_str(),1);
+        {
+            Stream stream(td,1,1048576);
+            auto url=stream.url();
+            auto r=http(url,"HEAD","bytes=-10");
+            assert(r.find("206 Partial Content")!=std::string::npos);
+            assert(r.find("Content-Range: bytes 1048566-1048575/1048576")!=std::string::npos);
+            assert(r.substr(r.find("\r\n\r\n")+4).empty());
+            r=http(url,"GET","bytes=4096-409599");
+            assert(r.find("206 Partial Content")!=std::string::npos);
+            auto body=r.substr(r.find("\r\n\r\n")+4);
+            assert(body.size()==409600-4096);
+            for(size_t i=0;i<body.size();++i)assert(static_cast<unsigned char>(body[i])==(i+4096)%251);
+            r=http(url,"GET","bytes=1048576-");assert(r.find("416 Range Not Satisfiable")!=std::string::npos);
+            r=http(url,"GET","",true);assert(r.find("404 Not Found")!=std::string::npos);
+            r=http(url,"GET","bytes=0-31");body=r.substr(r.find("\r\n\r\n")+4);
+            assert(body.size()==32);for(size_t i=0;i<body.size();++i)assert(static_cast<unsigned char>(body[i])==i);
+            assert(stream.direct_bytes==409600-4096+32);
+            assert(stream.fallback_reads==0);
+            assert(stream.prefix_queries<=3);
+        }
+        for(int file:{2,3,4}){
+            Stream stream(td,file,1048576);
+            auto r=http(stream.url(),"GET","bytes=4096-204799");
+            auto body=r.substr(r.find("\r\n\r\n")+4);
+            assert(body.size()==204800-4096);
+            for(size_t i=0;i<body.size();++i)assert(static_cast<unsigned char>(body[i])==(i+4096)%251);
+            if(file==4){
+                assert(stream.direct_bytes==body.size());
+                assert(stream.prefix_queries>=4);
+                assert(stream.fallback_reads==0);
+            }else{
+                assert(stream.direct_bytes==0);assert(stream.fallback_reads>0);
+            }
+        }
     }
     std::filesystem::remove_all(path);
-    std::cout<<"PASS: simulated TDLib, actual local HTTP socket, suffix HEAD, seek, chunked read, 416 and token guard\n";
+    std::cout<<"PASS: simulated TDLib, real loopback socket, byte ranges, direct file access, short verified prefixes, refused outside-cache path, Base64 fallback, 416 and token guard\n";
 }

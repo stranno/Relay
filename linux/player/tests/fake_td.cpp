@@ -5,6 +5,8 @@
 #include <chrono>
 #include <string>
 #include <cstdint>
+#include <cstdlib>
+#include <algorithm>
 using J=nlohmann::json;
 static std::mutex mu;
 static std::condition_variable cv;
@@ -31,7 +33,17 @@ extern "C" void td_send(int,const char* request){
     std::lock_guard<std::mutex> l(mu);
     if(t=="getAuthorizationState")r={{"@type","updateAuthorizationState"},{"authorization_state",{{"@type","authorizationStateReady"}}}};
     else if(t=="downloadFile")downloaded=true;
-    else if(t=="getFileDownloadedPrefixSize")r={{"@type","fileDownloadedPrefixSize"},{"size",downloaded?total-j.value("offset",int64_t(0)):0}};
+    else if(t=="getFile"){
+        int file=j.value("file_id",0);
+        const char* local=std::getenv(file==3?"RELAY_TEST_OUTSIDE_FILE":"RELAY_TEST_LOCAL_FILE");
+        r={{"@type","file"},{"id",file},{"local",{{"path",file==2||!local?"":local}}}};
+    }
+    else if(t=="getFileDownloadedPrefixSize"){
+        auto available=downloaded?total-j.value("offset",int64_t(0)):0;
+        // File 4 only advertises a short contiguous prefix at a time.
+        if(j.value("file_id",0)==4)available=std::min<int64_t>(available,65536);
+        r={{"@type","fileDownloadedPrefixSize"},{"size",available}};
+    }
     else if(t=="readFilePart"){
         auto offset=j.value("offset",int64_t(0)),n=j.value("count",int64_t(0));
         if(downloaded&&offset>=0&&n>0&&offset+n<=total)r={{"@type","data"},{"data",bytes64(offset,n)}};

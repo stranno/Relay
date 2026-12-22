@@ -110,7 +110,7 @@ class Td {
                 {"database_encryption_key",key},{"use_file_database",true},{"use_chat_info_database",true},
                 {"use_message_database",true},{"use_secret_chats",false},{"api_id",RELAY_API_ID},
                 {"api_hash",RELAY_API_HASH},{"system_language_code","en"},{"device_model","Relay Linux handheld"},
-                {"system_version","Linux"},{"application_version","0.3.0"},{"@extra","auth"}});
+                {"system_version","Linux"},{"application_version","0.3.1"},{"@extra","auth"}});
         } else if(t=="authorizationStateWaitPhoneNumber") {
             qr();
         } else if(t=="authorizationStateClosed") closed=true;
@@ -173,6 +173,7 @@ public:
         {std::lock_guard<std::mutex> l(pending_mu);pending.erase(id);}
         return error();
     }
+    std::filesystem::path files_directory() const {return state/"files";}
     J snapshot(){std::lock_guard<std::mutex> l(auth_mu);return auth;}
     std::string status(){std::lock_guard<std::mutex> l(auth_mu);return auth_error.empty()?connection:auth_error;}
     void qr(){send(J{{"@type","requestQrCodeAuthentication"},{"other_user_ids",J::array()},{"@extra","auth"}});}

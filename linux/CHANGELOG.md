@@ -1,5 +1,15 @@
 # Linux experimental changelog
 
+## Relay Linux 0.3.1 (experimental)
+
+- Read TDLib-confirmed byte ranges directly from its local media cache, with readFilePart fallback.
+- Reduce repeated prefix requests and tolerate temporary HTTP reader backpressure; trace range/window timings.
+- Batch MPV IPC diagnostics, add CPU/RSS, actual renderer/decoder, dropped frames, cache and transfer counters.
+- Add persisted Nintendo/SDL A/B mapping, root exit confirmation and a settings menu.
+- Add optional GPU renderer experiment and MPV Light profile; retain SDL/Normal defaults.
+- Export only the four diagnostic logs to the PortMaster directory.
+- Extend the simulated TDLib/loopback tests for direct reads, short verified prefixes and fallback.
+
 ## Relay Linux 0.3.0 (experimental)
 
 - Introduce native SDL2 navigation, Telegram QR login and basic 2FA entry.
