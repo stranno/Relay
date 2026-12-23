@@ -46,6 +46,11 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.PlayerControlView
+import android.widget.LinearLayout
+import relay.core.FoldSplit
+import relay.core.HistorySource
+import relay.core.playbackErrorReport
 import relay.core.Piece
 import relay.core.BufferPolicy
 import relay.core.StartupProbe
@@ -92,6 +97,18 @@ class PlayerActivity: Activity() {
     private lateinit var view: PlayerView
     private lateinit var playbackLayout: FrameLayout
     private var nativeControls: View? = null
+    private var fold: RelayFold? = null
+    private var foldSplit: FoldSplit? = null
+    private var foldWidth = 0
+    private var foldHeight = 0
+    private var tabletop = false
+    private var tabletopPanel: LinearLayout? = null
+    private var tabletopControls: PlayerControlView? = null
+    private var tabletopClock: TextView? = null
+    private var doubleTapEnabled = false
+    private var safeInsets = intArrayOf(0,0,0,0)
+    private var controllerPadding = intArrayOf(0,0,0,0)
+    private val foldObserver = FoldObserver(this) { next -> fold = next; refreshFold() }
     private var screenMode = PlaybackScreenMode.IMMERSIVE
     private lateinit var stats: TextView
     private lateinit var clock: TextView
@@ -137,7 +154,12 @@ class PlayerActivity: Activity() {
                 if (!it.isFinishing) it.finish()
             }
         }
+        fun closeIfPlaying(historyKey: String) {
+            if(current.get()?.stableKey == historyKey) closeExisting()
+        }
         fun hasActivePlayback(): Boolean = current.get()?.player != null
+        // Kept only in this process, without exception messages or personal data.
+        private var lastPlaybackError: String? = null
         fun supportsGestures(context: Context): Boolean =
             context.packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN) &&
                 (context.resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) != UI_MODE_TYPE_TELEVISION
@@ -153,11 +175,14 @@ class PlayerActivity: Activity() {
     private var diagnostics: PlaybackDiagnostics? = null
     private var key = ""
     private var stableKey: String? = null
+    private var historySource: HistorySource? = null
+    private var playbackAccount = 0L
     private var lastSaved = 0L
     private var lastSavedAt = 0L
     private var lastUploadAt = 0L
     private var played = false
     private var completedSaved = false
+    private var sourceCheckpointed = false
     private var name = ""
     private val ticker = object: Runnable {
         override fun run() {
@@ -168,7 +193,11 @@ class PlayerActivity: Activity() {
                 } else if(p.playbackState == Player.STATE_ENDED && !completedSaved) checkpoint(p,true)
             }
             if (showClock && !isInPictureInPictureMode) updateClock()
-            if (debug && !isInPictureInPictureMode) player?.let { p -> diagnostics?.let { stats.text = it.text(p, name, reader?.status ?: "Idle") } }
+            if (debug && !isInPictureInPictureMode) player?.let { p -> diagnostics?.let {
+                stats.text = it.text(p, name, reader?.status ?: "Idle") +
+                    (if(foldSplit != null) "\nFold: ${if(tabletop) "tabletop" else "safe region"}" else "") +
+                    (lastPlaybackError?.let { report -> "\nLast playback error: $report" } ?: "")
+            } }
             handler.postDelayed(this,1000)
         }
     }
@@ -184,13 +213,20 @@ class PlayerActivity: Activity() {
         map = PieceMap(ids.indices.map { Piece(ids[it],sizes[it]) }); name = intent.getStringExtra("name") ?: "Media"
         key = "${intent.getStringExtra("scope")}:${ids.joinToString(",")}:${sizes.joinToString(",")}"
         stableKey = intent.getStringExtra("historyKey")
-        resume = stableKey?.let { HistorySync.position(this,it) } ?: getSharedPreferences("history",Context.MODE_PRIVATE).getLong(key,0)
+        playbackAccount = Telegram.accountId
+        historySource = intent.getLongArrayExtra("historyMessages")?.let { messageIds ->
+            HistorySource(intent.getLongExtra("historyChat",0),messageIds.toList(),sizes.toList())
+                .takeIf { source -> stableKey?.let { source.matches(it) } == true }
+        }
+        resume = if(intent.getBooleanExtra("fromStart",false)) 0 else
+            (stableKey?.let { HistorySync.position(this,it) } ?: getSharedPreferences("history",Context.MODE_PRIVATE).getLong(key,0))
         lastSaved = resume; lastSavedAt = android.os.SystemClock.elapsedRealtime(); lastUploadAt = lastSavedAt
         debug = playbackPrefs.getBoolean("showDebug",false)
         showClock = playbackPrefs.getBoolean("showClock",false)
         val touch = supportsGestures(this)
         screenMode = if(touch) PlaybackScreenMode.from(playbackPrefs.getString("screenMode",null)) else PlaybackScreenMode.IMMERSIVE
         val doubleTapSeek = touch && playbackPrefs.getBoolean("doubleTapSeek",false)
+        doubleTapEnabled = doubleTapSeek
         val verticalGestures = touch && playbackPrefs.getBoolean("touchGestures",true)
         configureScreenWindow()
         val layout = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
@@ -201,6 +237,7 @@ class PlayerActivity: Activity() {
             setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING); isFocusable = true
         }
         nativeControls = view.findViewById<View>(androidx.media3.ui.R.id.exo_controller)
+        nativeControls?.let { controllerPadding = intArrayOf(it.paddingLeft,it.paddingTop,it.paddingRight,it.paddingBottom) }
         layout.addView(view,FrameLayout.LayoutParams(-1,-1))
         stats = TextView(this).apply { setTextColor(Color.rgb(131,217,155)); setBackgroundColor(0xB0101418.toInt()); textSize = 11f; typeface = android.graphics.Typeface.MONOSPACE; setPadding(12,12,12,12); visibility = if(debug) android.view.View.VISIBLE else android.view.View.GONE; isClickable = false; isFocusable = false }
         layout.addView(stats,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.START))
@@ -225,6 +262,7 @@ class PlayerActivity: Activity() {
         }
         if (screenMode.edgeToEdge) installCutoutInsets(layout)
         setContentView(layout)
+        layout.addOnLayoutChangeListener { _,_,_,_,_,_,_,_,_ -> refreshFold() }
         if (screenMode.edgeToEdge) ViewCompat.requestApplyInsets(layout)
         if (pipAvailable) {
             ContextCompat.registerReceiver(this, pipReceiver, IntentFilter(pipControlAction), ContextCompat.RECEIVER_NOT_EXPORTED)
@@ -236,7 +274,7 @@ class PlayerActivity: Activity() {
     }
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         val controls = gestures
-        if (controls == null || !::view.isInitialized || isInPictureInPictureMode ||
+        if (controls == null || !::view.isInitialized || isInPictureInPictureMode || foldSplit != null ||
             (event.source and android.view.InputDevice.SOURCE_TOUCHSCREEN) != android.view.InputDevice.SOURCE_TOUCHSCREEN)
             return super.dispatchTouchEvent(event)
         return controls.dispatch(event,view.isControllerFullyVisible || nativeControls?.isShown == true) { super.dispatchTouchEvent(it) }
@@ -259,6 +297,131 @@ class PlayerActivity: Activity() {
             timeFormat.format(Date(it)) + if (days > 0) " (+${days}d)" else ""
         } ?: "--:--"
         clock.text = "Now ${timeFormat.format(Date(now))}\nLeft $durationText\nEnd $finishText"
+        tabletopClock?.text = clock.text
+    }
+    /** The video surface stays attached to the same PlayerView. The Media3 controls
+     * in the lower region are created only when needed and use that same player. */
+    private fun ensureTabletopPanel(): LinearLayout {
+        tabletopPanel?.let { return it }
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.rgb(28,33,39))
+            setPadding(dp(12),dp(8),dp(12),dp(8))
+            visibility = View.GONE
+        }
+        val heading = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val label = TextView(this).apply {
+            text = name; textSize = 14f; typeface = android.graphics.Typeface.MONOSPACE
+            setTextColor(Color.WHITE); maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        heading.addView(label,LinearLayout.LayoutParams(0,-2,1f))
+        val time = TextView(this).apply {
+            setTextColor(Color.WHITE); textSize = 13f; gravity = Gravity.END
+            typeface = clock.typeface; text = clock.text
+            visibility = if(showClock) View.VISIBLE else View.GONE
+        }
+        tabletopClock = time
+        heading.addView(time,LinearLayout.LayoutParams(-2,-2).apply { marginStart = dp(8) })
+        panel.addView(heading,LinearLayout.LayoutParams(-1,-2))
+        // Use the stock Media3 controls, not a second media source or decoder.
+        val controls = PlayerControlView(this).apply {
+            setShowTimeoutMs(0); setShowSubtitleButton(true)
+        }
+        tabletopControls = controls
+        panel.addView(controls,LinearLayout.LayoutParams(-1,0,1f))
+        playbackLayout.addView(panel,FrameLayout.LayoutParams(-1,-1))
+        tabletopPanel = panel
+        return panel
+    }
+    private fun region(width: Int, height: Int, left: Int, top: Int) =
+        FrameLayout.LayoutParams(width,height,Gravity.TOP or Gravity.LEFT).apply { leftMargin = left; topMargin = top }
+    private fun place(view: View, params: FrameLayout.LayoutParams) {
+        val old = view.layoutParams as? FrameLayout.LayoutParams
+        if(old == null || old.width != params.width || old.height != params.height ||
+            old.leftMargin != params.leftMargin || old.topMargin != params.topMargin || old.gravity != params.gravity)
+            view.layoutParams = params
+    }
+    private fun refreshFold(force: Boolean = false) {
+        if(!::playbackLayout.isInitialized || !::view.isInitialized || isFinishing || isDestroyed) return
+        val split = if(isInPictureInPictureMode) null else fold?.split(playbackLayout)
+        val w = playbackLayout.width; val h = playbackLayout.height
+        if(!force && split == foldSplit && (split == null || (w == foldWidth && h == foldHeight))) return
+        foldWidth = w; foldHeight = h
+        val wasTabletop = tabletop
+        foldSplit = split
+        tabletop = split?.let { !it.vertical && it.fits(dp(240)) && playbackPrefs.getBoolean("tabletop",true) } == true
+        gestures?.clear()
+        var left = 0; var top = 0; var width = w; var height = h
+        if(split != null) {
+            if(tabletop) height = split.before
+            else if(split.vertical) {
+                width = if(split.largerBefore) split.before else split.after
+                if(!split.largerBefore) left = split.before + split.gap
+            } else {
+                height = if(split.largerBefore) split.before else split.after
+                if(!split.largerBefore) top = split.before + split.gap
+            }
+        }
+        place(view,if(split == null) FrameLayout.LayoutParams(-1,-1) else region(width,height,left,top))
+        if(tabletop && split != null) {
+            val panel = ensureTabletopPanel()
+            place(panel,region(w,split.after,0,split.before+split.gap))
+            val safe = safeInsets
+            panel.setPadding(dp(12)+safe[0],dp(8),dp(12)+safe[2],dp(8)+safe[3])
+            panel.visibility = View.VISIBLE
+            val controls = tabletopControls!!
+            if(controls.player !== player) controls.player = player
+            controls.show()
+        } else {
+            tabletopControls?.let { it.hide(); it.player = null }
+            tabletopPanel?.visibility = View.GONE
+        }
+        view.useController = !isInPictureInPictureMode && !tabletop
+        view.setShowRewindButton(!doubleTapEnabled || split != null)
+        view.setShowFastForwardButton(!doubleTapEnabled || split != null)
+        if(wasTabletop && !tabletop && !isInPictureInPictureMode) view.showController()
+        if(tabletop) {
+            view.hideController()
+            if(!wasTabletop && !view.isInTouchMode) tabletopControls?.requestFocus()
+        }
+        stats.visibility = if(debug && !isInPictureInPictureMode) View.VISIBLE else View.GONE
+        clock.visibility = if(showClock && !isInPictureInPictureMode && !tabletop) View.VISIBLE else View.GONE
+        applyOverlayInsets()
+    }
+    private fun applyOverlayInsets() {
+        val s = safeInsets
+        val split = foldSplit
+        val h = playbackLayout.height
+        var left = 0; var top = 0; var right = 0; var bottom = 0
+        if(split != null) {
+            if(tabletop) bottom = split.gap+split.after
+            else if(split.vertical) {
+                if(split.largerBefore) right = split.gap+split.after else left = split.before+split.gap
+            } else {
+                if(split.largerBefore) bottom = split.gap+split.after else top = split.before+split.gap
+            }
+        }
+        val l = (s[0]-left).coerceAtLeast(0); val t = (s[1]-top).coerceAtLeast(0)
+        val r = (s[2]-right).coerceAtLeast(0); val b = (s[3]-bottom).coerceAtLeast(0)
+        nativeControls?.setPadding(controllerPadding[0]+l,controllerPadding[1]+t,controllerPadding[2]+r,controllerPadding[3]+b)
+        val rtl = playbackLayout.layoutDirection == View.LAYOUT_DIRECTION_RTL
+        val statsParams = stats.layoutParams as FrameLayout.LayoutParams
+        val start = if(rtl) right+r else left+l
+        val topInset = top+t
+        if(statsParams.marginStart != start || statsParams.topMargin != topInset || statsParams.marginEnd != (if(rtl) left+l else right+r)) {
+            statsParams.marginStart = start; statsParams.topMargin = topInset
+            statsParams.marginEnd = if(rtl) left+l else right+r
+            stats.layoutParams = statsParams
+        }
+        stats.maxHeight = if(split == null) Int.MAX_VALUE else (h-top-bottom-t-b).coerceAtLeast(1)
+        val clockParams = clock.layoutParams as FrameLayout.LayoutParams
+        val end = dp(20)+(if(rtl) left+l else right+r)
+        val clockTop = dp(16)+topInset
+        val clockStart = if(rtl) right+r else left+l
+        if(clockParams.marginEnd != end || clockParams.topMargin != clockTop || clockParams.marginStart != clockStart) {
+            clockParams.marginEnd = end; clockParams.topMargin = clockTop; clockParams.marginStart = clockStart; clock.layoutParams = clockParams
+        }
+        gestures?.setSafeInsets(s[0],s[2])
     }
     /** A status bar is independent of navigation and the physical camera cutout. */
     private fun configureScreenWindow() {
@@ -278,35 +441,13 @@ class PlayerActivity: Activity() {
     }
     /** Video may extend into the cutout area, but interactive controls and overlays may not. */
     private fun installCutoutInsets(layout: FrameLayout) {
-        val controller = nativeControls
-        val controllerPadding = controller?.let { intArrayOf(it.paddingLeft,it.paddingTop,it.paddingRight,it.paddingBottom) }
         ViewCompat.setOnApplyWindowInsetsListener(layout) { _,insets ->
-            // In overlay mode, keep only the controls/overlays outside the actual status bar.
-            // Never pad the video surface or resize the player to the bar.
             val types = WindowInsetsCompat.Type.displayCutout() or
                 (if(screenMode.showsStatusBar) WindowInsetsCompat.Type.statusBars() else 0)
             val safe = insets.getInsetsIgnoringVisibility(types)
-            val left = if(isInPictureInPictureMode) 0 else safe.left
-            val top = if(isInPictureInPictureMode) 0 else safe.top
-            val right = if(isInPictureInPictureMode) 0 else safe.right
-            val bottom = if(isInPictureInPictureMode) 0 else safe.bottom
-            controllerPadding?.let { padding ->
-                controller?.setPadding(padding[0]+left,padding[1]+top,padding[2]+right,padding[3]+bottom)
-            }
-            // Physical left/right are converted to start/end for RTL layouts.
-            val rtl = layout.layoutDirection == View.LAYOUT_DIRECTION_RTL
-            val statsStart = if(rtl) right else left
-            val statsParams = stats.layoutParams as FrameLayout.LayoutParams
-            if (statsParams.marginStart != statsStart || statsParams.topMargin != top) {
-                statsParams.marginStart = statsStart; statsParams.topMargin = top; stats.layoutParams = statsParams
-            }
-            val clockEnd = dp(20) + (if(rtl) left else right)
-            val clockTop = dp(16)+top
-            val clockParams = clock.layoutParams as FrameLayout.LayoutParams
-            if (clockParams.marginEnd != clockEnd || clockParams.topMargin != clockTop) {
-                clockParams.marginEnd = clockEnd; clockParams.topMargin = clockTop; clock.layoutParams = clockParams
-            }
-            gestures?.setSafeInsets(left,right)
+            safeInsets = if(isInPictureInPictureMode) intArrayOf(0,0,0,0) else intArrayOf(safe.left,safe.top,safe.right,safe.bottom)
+            applyOverlayInsets()
+            if(tabletop) tabletopPanel?.setPadding(dp(12)+safeInsets[0],dp(8),dp(12)+safeInsets[2],dp(8)+safeInsets[3])
             insets
         }
     }
@@ -392,8 +533,9 @@ class PlayerActivity: Activity() {
         gestures?.pipChanged(inPictureInPictureMode)
         if (inPictureInPictureMode) view.hideController()
         view.useController = !inPictureInPictureMode
+        refreshFold(force = true)
         stats.visibility = if (debug && !inPictureInPictureMode) View.VISIBLE else View.GONE
-        clock.visibility = if (showClock && !inPictureInPictureMode) View.VISIBLE else View.GONE
+        clock.visibility = if (showClock && !inPictureInPictureMode && !tabletop) View.VISIBLE else View.GONE
         diagnostics?.visible = debug && !inPictureInPictureMode
         if (::playbackLayout.isInitialized && screenMode.edgeToEdge) ViewCompat.requestApplyInsets(playbackLayout)
         if (!inPictureInPictureMode) { applyScreenMode(); if (showClock) updateClock() }
@@ -410,13 +552,14 @@ class PlayerActivity: Activity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         gestures?.clear()
+        refreshFold(force = true)
         applyScreenMode()
         if (::playbackLayout.isInitialized && screenMode.edgeToEdge) ViewCompat.requestApplyInsets(playbackLayout)
     }
     override fun onStart() {
-        super.onStart(); val m = map ?: return
+        super.onStart(); foldObserver.start(); val m = map ?: return
         if (player != null || isFinishing) return
-        played = false; completedSaved = false; lastSaved = resume; lastSavedAt = android.os.SystemClock.elapsedRealtime(); lastUploadAt = lastSavedAt
+        played = false; completedSaved = false; sourceCheckpointed = false; lastSaved = resume; lastSavedAt = android.os.SystemClock.elapsedRealtime(); lastUploadAt = lastSavedAt
         val startup = StartupProbe(android.os.SystemClock.elapsedRealtime())
         val r = TdRangeReader(this,startup,recycleCache = playbackPrefs.getBoolean("limitCache",true), aggressive = playbackPrefs.getBoolean("legacyCache",false)); reader = r; val source = VirtualMedia(m,r); media = source
         val am = getSystemService(ActivityManager::class.java)
@@ -432,13 +575,21 @@ class PlayerActivity: Activity() {
             if (preferFfmpeg) DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
             else DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
         val p = ExoPlayer.Builder(this,renderers).setLoadControl(buffers).build(); player = p; view.player = p
+        if(tabletop) tabletopControls?.let { it.player = p; it.show() }
         val head = ReadHead()
         val d = PlaybackDiagnostics(this, m, head, r, preferFfmpeg, startup); diagnostics = d; d.visible = debug && !isInPictureInPictureMode
         p.addAnalyticsListener(d); p.addListener(d)
         p.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) { updatePip() }
         })
-        p.addListener(object:Player.Listener { override fun onPlayerError(error:PlaybackException) { android.app.AlertDialog.Builder(this@PlayerActivity).setTitle("Playback error").setMessage(error.message + "\n" + (error.cause?.message ?: "")).setPositiveButton("Close") { _,_ -> finish() }.show() } })
+        p.addListener(object:Player.Listener {
+            override fun onPlayerError(error:PlaybackException) {
+                val report = playbackErrorReport(error.errorCodeName,error)
+                lastPlaybackError = report
+                if(!isFinishing && !isDestroyed) android.app.AlertDialog.Builder(this@PlayerActivity).setTitle("Playback error")
+                    .setMessage(report).setPositiveButton("Close") { _,_ -> finish() }.show()
+            }
+        })
         val uri = Uri.Builder().scheme("relay").authority("stream").appendPath(name).build()
         val item = MediaItem.fromUri(uri)
         p.setMediaSource(ProgressiveMediaSource.Factory(DataSource.Factory { VirtualDataSource(source, head, startup) }).createMediaSource(item),resume)
@@ -446,13 +597,15 @@ class PlayerActivity: Activity() {
     }
     private fun checkpoint(p: ExoPlayer, flush: Boolean) {
         val ended = p.playbackState == Player.STATE_ENDED
-        if(!played && !ended) return
+        if((!played && !ended) || playbackAccount == 0L || Telegram.accountId != playbackAccount) return
         val pos = if(ended) 0L else p.currentPosition.coerceAtLeast(0)
         val now = android.os.SystemClock.elapsedRealtime(); lastSavedAt = now
-        if(pos != lastSaved || ended != completedSaved) {
-            getSharedPreferences("history",Context.MODE_PRIVATE).edit().putLong(key,pos).apply()
-            stableKey?.let { HistorySync.record(this,it,position = pos,name = name,duration = p.duration,completed = ended) }
-            lastSaved = pos; completedSaved = ended
+        if(pos != lastSaved || ended != completedSaved || (!sourceCheckpointed && historySource != null && played)) {
+            val legacy = getSharedPreferences("history",Context.MODE_PRIVATE).edit().putLong(key,pos)
+            stableKey?.let { legacy.putString("stable:$it",key) }
+            legacy.apply()
+            stableKey?.let { HistorySync.record(this,it,position = pos,name = name,duration = p.duration,completed = ended,source = historySource,account = playbackAccount) }
+            lastSaved = pos; completedSaved = ended; sourceCheckpointed = true
         }
         if(flush || now-lastUploadAt >= 120000) { lastUploadAt = now; HistorySync.request(this) }
     }
@@ -462,6 +615,7 @@ class PlayerActivity: Activity() {
         diagnostics?.close(); diagnostics = null
         player?.let { p -> checkpoint(p,true); resume = if(p.playbackState == Player.STATE_ENDED) 0 else p.currentPosition.coerceAtLeast(0); playWhenReady = p.playWhenReady
             // Checkpoints update local and portable history only after actual playback.
+            tabletopControls?.player = null
             view.player = null
             // Interrupt an in-flight read before waiting for player release.
             reader?.cancel(); p.release()
@@ -469,11 +623,13 @@ class PlayerActivity: Activity() {
         updatePip()
     }
     override fun onStop() {
+        foldObserver.stop()
         stopPlayback()
         super.onStop()
     }
     override fun onDestroy() {
         leaving = true
+        foldObserver.stop()
         stopPlayback()
         if (pipReceiverRegistered) {
             unregisterReceiver(pipReceiver)

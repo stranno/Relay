@@ -298,5 +298,72 @@ fun main() {
         check(s.firstOpenMs == null && s.firstByteMs == 30L && s.bytesRead == 123L)
         check(s.ranges[1].ackMs == null && s.ranges[1].firstDataMs == null)
     }
+    test("history locators validate chat, order, sizes and live multipart grouping") {
+        val ids = listOf(10L,20L)
+        val sizes = listOf(4_000L,2_000L)
+        val source = HistorySource(-1001,ids,sizes)
+        val k = historyKey(-1001,ids,sizes) ?: error("key")
+        check(source.matches(k))
+        check(!source.copy(chatId = -1002).matches(k))
+        check(!source.copy(messageIds = ids.reversed()).matches(k))
+        check(!source.copy(sizes = listOf(4_001L,2_000L)).matches(k))
+        val files = listOf(RemoteFile(91,"Film.mkv.001",4000,"-1001:history",10L),
+            RemoteFile(82,"Film.mkv.002",2000,"-1001:history",20L))
+        check(source.resolve(k,files)?.files == files)
+        check(source.resolve(k,files.map { it.copy(id = it.id + 100) }) != null)
+        check(source.resolve(k,files.reversed()) == null)
+        check(source.resolve(k,listOf(files[0],files[1].copy(name = "Film.mkv.003"))) == null)
+        check(source.resolve(k,listOf(files[0],files[1].copy(size = 2001))) == null)
+        check(source.resolve(k,listOf(files[0],files[1].copy(scope = "other"))) == null)
+        check(source.resolve(k,files.dropLast(1)) == null)
+        check(!source.copy(messageIds = listOf(10L,10L)).matches(historyKey(-1001,listOf(10L,10L),sizes)!!))
+        val manyIds = (1L..65L).toList(); val manySizes = List(65) { 1L }
+        check(!HistorySource(-1001,manyIds,manySizes).matches(historyKey(-1001,manyIds,manySizes)!!))
+    }
+    test("reset markers win against old snapshots, suppress legacy resume and allow later replay") {
+        val source = HistorySource(-1001,listOf(1L),listOf(10L))
+        val key = historyKey(source.chatId,source.messageIds,source.sizes)!!
+        val old = HistoryRecord(key,"Movie",4000,8000,1000,"a",false,source)
+        val reset = old.copy(position=0,duration=0,updated=2000,device="b",deleted=true,source=null)
+        val merged = mergeHistory(listOf(old),listOf(reset))
+        check(merged.single() == reset)
+        check(mergeHistory(merged,listOf(old)).single() == reset)
+        check(visibleHistory(merged).isEmpty() && historyPosition(merged.single()) == 0L)
+        check(historyPosition(null) == null)
+        val new = old.copy(updated=3000,position=100)
+        check(visibleHistory(mergeHistory(merged,listOf(new))) == listOf(new))
+        val tie = old.copy(updated=2000,device="z")
+        check(mergeHistory(listOf(tie,reset)).single() == reset)
+        check(nextHistoryTimestamp(900,2000) == 2001L)
+        check(nextHistoryTimestamp(3000,2000) == 3000L)
+    }
+    test("legacy progress updates retain verified locators; invalid locators do not merge") {
+        val source = HistorySource(-1001,listOf(1L),listOf(10L))
+        val key = historyKey(source.chatId,source.messageIds,source.sizes)!!
+        val a = HistoryRecord(key,"Movie",4000,8000,1000,"a",false,source)
+        val b = a.copy(position=1000,updated=2000,source=null,device="b")
+        check(mergeHistory(listOf(a),listOf(b)).single() == b.copy(source=source))
+        check(mergeHistory(listOf(b),listOf(a)) == mergeHistory(listOf(a),listOf(b)))
+        check(mergeHistory(listOf(b.copy(source=source.copy(chatId=-1002)))).single() == b)
+    }
+    test("fold geometry supports vertical, tabletop and seamless hinges without unsafe small panes") {
+        check(FoldSplit.from(true,1200,900,590,0,610,900) == FoldSplit(true,590,20,590))
+        check(FoldSplit.from(false,900,1300,0,640,900,660) == FoldSplit(false,640,20,640))
+        val zero = FoldSplit.from(true,1000,800,500,0,500,800)!!
+        check(zero.gap == 0 && zero.fits(240))
+        check(FoldSplit.from(true,1000,800,100,0,110,800)?.fits(240) == false)
+        check(FoldSplit.from(true,1000,800,0,0,10,800) == null)
+        check(FoldSplit.from(true,1000,800,500,30,520,800) == null)
+        check(FoldSplit.from(false,1000,800,0,0,1000,10) == null)
+    }
+    test("playback error report omits private exception messages and bounds cause chains") {
+        val cause = java.io.IOException("private URL or name").apply {
+            stackTrace = arrayOf(StackTraceElement("relay.app.Reader","read", "Reader.kt",17))
+        }
+        val error = IllegalStateException("private token",cause)
+        val report = playbackErrorReport("ERROR_CODE_IO_UNSPECIFIED",error)
+        check("ERROR_CODE_IO_UNSPECIFIED" in report && "IOException" in report && "Reader.read:17" in report)
+        check("private" !in report && report.length <= 800)
+    }
     println("$passed checks passed")
 }

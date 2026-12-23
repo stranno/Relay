@@ -5,6 +5,10 @@ import org.drinkless.tdlib.TdApi
 import org.json.JSONArray
 import org.json.JSONObject
 import relay.core.HistoryRecord
+import relay.core.HistorySource
+import relay.core.historyPosition
+import relay.core.visibleHistory
+import relay.core.nextHistoryTimestamp
 import relay.core.mergeHistory
 import java.io.File
 import java.util.UUID
@@ -34,6 +38,20 @@ object HistorySync {
         prefs(c,account).edit().putBoolean("enabled",value).apply()
         if(value) request(c) else status = "Disabled"
     }
+    /** Additional raw source identifiers require separate, per-account opt-in. */
+    fun sharesSources(c: Context): Boolean = Telegram.accountId.let { it != 0L && prefs(c,it).getBoolean("shareSources",false) }
+    fun shareSources(c: Context, value: Boolean) {
+        val account = Telegram.accountId; if(account == 0L) return
+        prefs(c,account).edit().putBoolean("shareSources",value).apply()
+        request(c)
+    }
+    private fun decodeSource(o: JSONObject, key: String): HistorySource? = runCatching {
+        val source = o.optJSONObject("source") ?: return null
+        val ids = source.getJSONArray("messages"); val sizes = source.getJSONArray("sizes")
+        if(ids.length() !in 1..64 || ids.length() != sizes.length()) return null
+        HistorySource(source.getLong("chat"),(0 until ids.length()).map { ids.getLong(it) },
+            (0 until sizes.length()).map { sizes.getLong(it) }).takeIf { it.matches(key) }
+    }.getOrNull()
     private fun decode(json: String, expectedDevice: String? = null): List<HistoryRecord> {
         require(json.toByteArray(Charsets.UTF_8).size <= MAX_BYTES)
         val root = JSONObject(json); require(root.getInt("version") == 1)
@@ -41,28 +59,76 @@ object HistorySync {
         val a = root.getJSONArray("entries"); require(a.length() <= 2000)
         return (0 until a.length()).map { i ->
             val o = a.getJSONObject(i)
-            HistoryRecord(o.getString("key"),o.getString("name"),o.getLong("position"),o.getLong("duration"),o.getLong("updated"),o.getString("device"),o.getBoolean("completed")).also {
+            val key = o.getString("key")
+            val deleted = o.optBoolean("deleted",false)
+            HistoryRecord(key,o.getString("name"),o.getLong("position"),o.getLong("duration"),o.getLong("updated"),o.getString("device"),o.getBoolean("completed"),
+                if(deleted) null else decodeSource(o,key),deleted).also {
                 require(it.key.matches(Regex("[a-f0-9]{64}")) && it.name.length <= 512 && it.position >= 0 && it.duration >= 0 && it.updated > 0 && it.device.matches(Regex("[a-f0-9-]{36}")))
                 if(expectedDevice != null) require(it.device == expectedDevice)
             }
         }
     }
-    private fun encode(records: Collection<HistoryRecord>, device: String): String {
-        val a = JSONArray()
-        records.forEach { r -> a.put(JSONObject().put("key",r.key).put("name",r.name).put("position",r.position).put("duration",r.duration).put("updated",r.updated).put("device",r.device).put("completed",r.completed)) }
-        return JSONObject().put("version",1).put("device",device).put("entries",a).toString()
+    private fun encode(records: Collection<HistoryRecord>, device: String, includeSources: Boolean = true): String {
+        val prefix = "{\"version\":1,\"device\":" + JSONObject.quote(device) + ",\"entries\":["
+        val body = StringBuilder(prefix)
+        var used = prefix.toByteArray(Charsets.UTF_8).size + 2
+        var count = 0
+        for(r in records.take(2000)) {
+            val o = JSONObject().put("key",r.key).put("name",r.name).put("position",r.position).put("duration",r.duration)
+                .put("updated",r.updated).put("device",r.device).put("completed",r.completed)
+            if(r.deleted) o.put("deleted",true)
+            if(includeSources && !r.deleted) r.source?.takeIf { it.matches(r.key) }?.let { source ->
+                o.put("source",JSONObject().put("chat",source.chatId).put("messages",JSONArray(source.messageIds)).put("sizes",JSONArray(source.sizes)))
+            }
+            var row = o.toString()
+            var bytes = row.toByteArray(Charsets.UTF_8).size + if(count == 0) 0 else 1
+            if (used + bytes > MAX_BYTES && o.has("source")) {
+                o.remove("source"); row = o.toString()
+                bytes = row.toByteArray(Charsets.UTF_8).size + if(count == 0) 0 else 1
+            }
+            if(used + bytes > MAX_BYTES) break
+            if(count++ > 0) body.append(',')
+            body.append(row); used += bytes
+        }
+        return body.append("]}").toString()
     }
     private fun read(c: Context, account: Long, slot: String): List<HistoryRecord> = prefs(c,account).getString(slot,null)?.let { runCatching { decode(it) }.getOrDefault(emptyList()) } ?: emptyList()
+    private fun all(c: Context, account: Long): List<HistoryRecord> = mergeHistory(read(c,account,"own"),read(c,account,"merged"))
     @Synchronized fun entries(c: Context): List<HistoryRecord> {
         val a = Telegram.accountId; if(a == 0L) return emptyList()
-        return mergeHistory(read(c,a,"own"),read(c,a,"merged"))
+        return visibleHistory(all(c,a))
     }
-    fun position(c: Context, key: String): Long? = entries(c).firstOrNull { it.key == key }?.let { if(it.completed) 0L else it.position }
-    @Synchronized fun record(c: Context, key: String, name: String, position: Long, duration: Long, completed: Boolean) {
-        val a = Telegram.accountId; if(a == 0L || !Telegram.isReady()) return
-        val id = device(c); val old = read(c,a,"own"); val merged = read(c,a,"merged")
-        val r = HistoryRecord(key,name.take(512),position.coerceAtLeast(0),duration.coerceAtLeast(0),System.currentTimeMillis(),id,completed)
-        prefs(c,a).edit().putString("own",encode(mergeHistory(old,listOf(r)),id)).putString("merged",encode(mergeHistory(merged,listOf(r)),id)).apply()
+    @Synchronized fun position(c: Context, key: String): Long? {
+        val a = Telegram.accountId; if(a == 0L) return null
+        return historyPosition(all(c,a).firstOrNull { it.key == key })
+    }
+    @Synchronized fun record(c: Context, key: String, name: String, position: Long, duration: Long, completed: Boolean,
+        source: HistorySource? = null, account: Long = Telegram.accountId) {
+        if(account == 0L || Telegram.accountId != account || !Telegram.isReady()) return
+        val previous = all(c,account).firstOrNull { it.key == key }
+        val id = device(c)
+        val r = HistoryRecord(key,name.take(512),position.coerceAtLeast(0),duration.coerceAtLeast(0),
+            nextHistoryTimestamp(System.currentTimeMillis(),previous?.updated),id,completed,source?.takeIf { it.matches(key) })
+        save(c,account,id,r)
+    }
+    @Synchronized fun remove(c: Context, account: Long, key: String, name: String, legacyKey: String?) {
+        if(account == 0L || Telegram.accountId != account || !Telegram.isReady()) return
+        val previous = all(c,account).firstOrNull { it.key == key }
+        val id = device(c)
+        val reset = HistoryRecord(key,name.take(512),0,0,nextHistoryTimestamp(System.currentTimeMillis(),previous?.updated),id,false,deleted = true)
+        save(c,account,id,reset)
+        // The tombstone also masks remote/older legacy positions; remove the
+        // locally known legacy key immediately when we have it.
+        val old = c.getSharedPreferences("history",Context.MODE_PRIVATE)
+        val mapped = old.getString("stable:$key",null)
+        val edit = old.edit().remove("stable:$key")
+        legacyKey?.let { edit.remove(it) }; mapped?.let { edit.remove(it) }
+        edit.apply()
+        request(c)
+    }
+    private fun save(c: Context, a: Long, id: String, r: HistoryRecord) {
+        prefs(c,a).edit().putString("own",encode(mergeHistory(read(c,a,"own"),listOf(r)),id))
+            .putString("merged",encode(mergeHistory(read(c,a,"merged"),listOf(r)),id)).apply()
     }
     fun isRunning() = running.get()
     fun request(context: Context) {
@@ -125,11 +191,13 @@ object HistorySync {
             val f = File(file.local.path); if(f.length() !in 1L..MAX_BYTES.toLong()) continue
             incoming = mergeHistory(incoming,runCatching { decode(f.readText(Charsets.UTF_8),owner) }.getOrDefault(emptyList()))
         }
+        var includedSources = false
         val own = synchronized(this) {
             checkAccount(c,a)
             val local = read(c,a,"own")
             prefs(c,a).edit().putString("merged",encode(mergeHistory(read(c,a,"merged"),local,incoming),id)).apply()
-            encode(local,id)
+            includedSources = prefs(c,a).getBoolean("shareSources",false)
+            encode(local,id,includedSources)
         }
         val localPrefs = prefs(c,a)
         val digest = java.security.MessageDigest.getInstance("SHA-256").digest(own.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) }
@@ -143,6 +211,7 @@ object HistorySync {
             if(System.currentTimeMillis() - localPrefs.getLong("pendingAt",0L) < 120000 && pendingState !is TdApi.MessageSendingStateFailed) throw IllegalStateException("Waiting for previous upload")
         }
         checkAccount(c,a)
+        if(includedSources && !prefs(c,a).getBoolean("shareSources",false)) return
         val outDir = File(c.cacheDir,"relay-history-out/$digest").apply { mkdirs() }
         val file = File(outDir,"relay-history-$id.json"); file.writeText(own,Charsets.UTF_8)
         val inputDocument = TdApi.InputDocument().apply {
