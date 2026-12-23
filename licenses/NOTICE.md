@@ -6,6 +6,8 @@ Relay's own source is licensed under GNU GPL version 3 only (GPL-3.0-only); see 
 | --- | --- | --- |
 | TDLib core, native library and Java bindings | Community AAR `io.github.tdlib-android:core:0.1.4`, declared TDLib 1.8.71, Boost Software License 1.0 | [AAR release and sources/build scripts](https://github.com/AkashPriyadarshii/tdlib-android/releases/tag/v0.1.4), [TDLib upstream](https://github.com/tdlib/td) |
 | AndroidX Core | 1.13.1, Apache 2.0 | [AndroidX](https://github.com/androidx/androidx) |
+| AndroidX WindowManager / Window Java adapter | 1.4.0, Apache 2.0 | [AndroidX WindowManager](https://developer.android.com/jetpack/androidx/releases/window) |
+| Kotlin coroutines / other transitive AndroidX components | resolved versions in DEPENDENCIES.txt; review applicable Apache 2.0 notices | [Kotlin coroutines](https://github.com/Kotlin/kotlinx.coroutines) |
 | AndroidX Media3 ExoPlayer and UI | 1.6.1, Apache 2.0 | [Media3 1.6.1](https://github.com/androidx/media/tree/1.6.1) |
 | Media3 FFmpeg audio renderer and JNI bridge | 1.6.1, Apache 2.0; unmodified upstream Java/C++ with a local build definition | [Exact upstream commit](https://github.com/androidx/media/tree/839c4a90f2ab36e48be73e1b5e907f3283dce72e/libraries/decoder_ffmpeg) |
 | FFmpeg native code | 6.1.7, source generally LGPL-2.1-or-later; compiled with GPLv3+ enabled | [Exact source commit](https://github.com/FFmpeg/FFmpeg/tree/64f08760e20e4b48b5278f1cc1f8829f3c198f5c) |

@@ -30,6 +30,8 @@ import relay.core.MediaEntry
 import relay.core.RemoteFile
 import relay.core.historyKey
 import relay.core.HistoryRecord
+import relay.core.HistorySource
+import relay.core.FoldSplit
 import relay.core.progressPercent
 import java.util.concurrent.Executors
 import java.util.Locale
@@ -46,6 +48,11 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var body: LinearLayout
     private lateinit var menu: LinearLayout
+    private lateinit var menuScroll: HorizontalScrollView
+    private var fold: RelayFold? = null
+    private var browserSplit: FoldSplit? = null
+    private var playLaunchSerial = 0L
+    private val foldObserver = FoldObserver(this) { next -> fold = next; refreshFold() }
     private var screen = "auth"
     private var chat: TdApi.Chat? = null
     private var topic: Telegram.Topic? = null
@@ -304,12 +311,53 @@ class MainActivity : Activity() {
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(bg); setPadding(dp(16),dp(10),dp(16),dp(8)) }
         title = text("RELAY / ${BuildConfig.VERSION_NAME}",19f,green); root.addView(title,LinearLayout.LayoutParams(-1,dp(48)))
         menu = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val scroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(menu) }; root.addView(scroll)
+        menuScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(menu) }; root.addView(menuScroll)
         body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }; root.addView(body,LinearLayout.LayoutParams(-1,0,1f))
         status = text("",13f,muted); root.addView(status,LinearLayout.LayoutParams(-1,dp(48)))
         setContentView(root)
+        root.addOnLayoutChangeListener { _,_,_,_,_,_,_,_,_ -> refreshFold() }
     }
-    private fun clear(header: String, message: String = "") { if(screen != "files") { stopWatchingHistory(); progressByKey = emptyMap() }; title.text = header; status.text = message; menu.removeAllViews(); body.removeAllViews(); listView = null; sideListView = null }
+    private fun bookSplit(): FoldSplit? = browserSplit?.takeIf {
+        it.vertical && it.fits(dp(240)) && (screen == "topics" || screen == "files")
+    }
+    private fun refreshFold() {
+        if(!::root.isInitialized || exiting || isDestroyed || isFinishing) return
+        val next = fold?.split(root)
+        if(next == browserSplit) return
+        browserSplit = next
+        applyBrowserFold()
+        // Only re-layout loaded rows; do not discover chats or start a history scan.
+        if(!busy) when(screen) {
+            "files" -> showFiles()
+            "topics" -> { rememberPrimarySelection(); showTopics(preserveSelection = true) }
+        }
+    }
+    private fun applyBrowserFold() {
+        if(!::root.isInitialized) return
+        val baseX = dp(16); val baseTop = dp(10); val baseBottom = dp(8)
+        val split = browserSplit
+        val book = bookSplit()
+        var left = baseX; var right = baseX; var top = baseTop; var bottom = baseBottom
+        if(split != null && book == null) {
+            if(split.vertical) {
+                if(split.largerBefore) right += split.gap+split.after else left += split.before+split.gap
+            } else {
+                if(split.largerBefore) bottom += split.gap+split.after else top += split.before+split.gap
+            }
+        }
+        if(root.paddingLeft != left || root.paddingRight != right || root.paddingTop != top || root.paddingBottom != bottom)
+            root.setPadding(left,top,right,bottom)
+        // Keep navigation and text out of a physical hinge; the content panels span both safe regions.
+        for(v in listOf(title,menuScroll,status)) {
+            val lp = v.layoutParams as LinearLayout.LayoutParams
+            val width = if(book == null) ViewGroup.LayoutParams.MATCH_PARENT else ((if(book.largerBefore) book.before else book.after)-baseX).coerceAtLeast(1)
+            val gravity = if(book != null && !book.largerBefore) Gravity.RIGHT else Gravity.LEFT
+            if(lp.width != width || lp.gravity != gravity) {
+                lp.width = width; lp.gravity = gravity; v.layoutParams = lp
+            }
+        }
+    }
+    private fun clear(header: String, message: String = "") { if(screen != "files") { stopWatchingHistory(); progressByKey = emptyMap() }; title.text = header; status.text = message; menu.removeAllViews(); body.removeAllViews(); listView = null; sideListView = null; applyBrowserFold() }
     private fun action(label: String, run: () -> Unit) { menu.addView(button(label,run)) }
     private fun start(id: Int, hash: String, remember: Boolean = false) {
         try {
@@ -447,7 +495,8 @@ class MainActivity : Activity() {
             else -> body.addView(text("${state?.javaClass?.simpleName ?: "Starting TDLib"}\n${Telegram.authError ?: ""}",16f,muted))
         }
     }
-    private data class Row(val top: String,val bottom: String = "",val progress: (() -> HistoryRecord?)? = null,val current: Boolean = false,val run: () -> Unit)
+    private data class Row(val top: String,val bottom: String = "",val progress: (() -> HistoryRecord?)? = null,val current: Boolean = false,
+        val longPress: (() -> Unit)? = null,val run: () -> Unit)
     private fun rowAdapter(items: List<Row>) = object : BaseAdapter() {
         override fun getCount() = items.size
         override fun getItem(position: Int) = items[position]
@@ -499,6 +548,9 @@ class MainActivity : Activity() {
         val lv = ListView(this).apply { id = View.generateViewId(); dividerHeight = dp(1); isFocusable = true; setItemsCanFocus(false); setSelector(android.graphics.drawable.ColorDrawable(Color.rgb(38,65,75))) }
         lv.adapter = rowAdapter(items)
         lv.setOnItemClickListener { _,_,index,_ -> if(primary) savedPosition = if(lv.isInTouchMode) lv.firstVisiblePosition else index; items[index].run() }
+        if(items.any { it.longPress != null }) lv.setOnItemLongClickListener { _,_,index,_ ->
+            items.getOrNull(index)?.longPress?.let { it(); true } ?: false
+        }
         target.addView(lv,LinearLayout.LayoutParams(-1,0,1f))
         if(primary) listView = lv else sideListView = lv
         if(items.isNotEmpty()) lv.setSelection((selection ?: if(primary) savedPosition else 0).coerceIn(0,items.lastIndex))
@@ -519,18 +571,29 @@ class MainActivity : Activity() {
         }
     }
     private fun splitBody(right: List<Row>, sideFocus: Int? = null) {
-        if (!wide()) {
+        val book = bookSplit()
+        if (book == null && (browserSplit != null || !wide())) {
             val primary = rows(body,right)
             if(focusContentOnNextRender) focusContent(primary)
             return
         }
-        val layout = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            if(book != null) layoutDirection = View.LAYOUT_DIRECTION_LTR
+        }
         body.addView(layout,LinearLayout.LayoutParams(-1,0,1f))
         // Show adjacent hierarchy levels, not the root chat list at every depth.
         val topicSidebar = screen == "files" && topic != null && topics.isNotEmpty()
         val side = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(text(if(topicSidebar) "# TOPICS" else "# CHATS",14f,green)) }
         val main = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(text(if(screen == "topics") "# TOPICS" else "# FILES",14f,green)) }
-        layout.addView(side,LinearLayout.LayoutParams(0,-1,1f)); layout.addView(main,LinearLayout.LayoutParams(0,-1,2f))
+        if(book == null) {
+            layout.addView(side,LinearLayout.LayoutParams(0,-1,1f)); layout.addView(main,LinearLayout.LayoutParams(0,-1,2f))
+        } else {
+            // Reserve exactly the physical gap (zero for a seamless separating fold).
+            layout.addView(side,LinearLayout.LayoutParams((book.before-root.paddingLeft).coerceAtLeast(1),-1))
+            layout.addView(View(this),LinearLayout.LayoutParams(book.gap,-1))
+            layout.addView(main,LinearLayout.LayoutParams(0,-1,1f))
+        }
         val visibleChats = visibleChats()
         val pinned = chatPreferences().pins
         val sideRows = if(topicSidebar) topics.map { t ->
@@ -600,13 +663,16 @@ class MainActivity : Activity() {
         val pip = PlayerActivity.supportsPip(this)
         val options = mutableListOf("showDebug" to "Diagnostics (DBG)", "showClock" to "Clock")
         if (pip) options.add("autoPip" to "Picture-in-picture on Home")
-        if (PlayerActivity.supportsGestures(this)) options.add("touchGestures" to "Touch brightness / volume gestures")
+        if (PlayerActivity.supportsGestures(this)) {
+            options.add("touchGestures" to "Touch brightness / volume gestures")
+            options.add("tabletop" to "Foldables: tabletop playback")
+        }
         options.add("preferFfmpegAudio" to "Prefer FFmpeg audio (compatibility)")
         options.add("limitCache" to "Limit streaming disk cache")
         options.add("legacyCache" to "Legacy aggressive cache (benchmark only)")
         val keys = options.map { it.first }.toTypedArray()
         val labels = options.map { it.second }.toTypedArray()
-        val checked = BooleanArray(keys.size) { settings.getBoolean(keys[it], keys[it] in setOf("autoPip","touchGestures","limitCache")) }
+        val checked = BooleanArray(keys.size) { settings.getBoolean(keys[it], keys[it] in setOf("autoPip","touchGestures","limitCache","tabletop")) }
         AlertDialog.Builder(this).setTitle(if(PlayerActivity.supportsGestures(this)) "Overlays, audio, gestures and cache" else "Playback settings")
             .setMultiChoiceItems(labels, checked) { _, index, enabled ->
                 settings.edit().putBoolean(keys[index], enabled).apply()
@@ -651,9 +717,9 @@ class MainActivity : Activity() {
             }) { ts -> if(ts.isEmpty()) openFiles(null) else { topics = ts; showTopics() } }
         } else openFiles(null)
     }
-    private fun showTopics() {
+    private fun showTopics(preserveSelection: Boolean = false) {
         screen = "topics"; clear("# ${chat?.title} / topics", "${topics.size} topics (first page)"); action("Back") { onBackPressed() }
-        savedPosition = topics.indexOfFirst { it.id == topic?.id }.coerceAtLeast(0)
+        if(!preserveSelection) savedPosition = topics.indexOfFirst { it.id == topic?.id }.coerceAtLeast(0)
         splitBody(topics.map { t -> Row(t.name,current = t.id == topic?.id) { openFiles(t) } })
     }
     private fun openFiles(t: Telegram.Topic?) {
@@ -689,47 +755,151 @@ class MainActivity : Activity() {
         splitBody(visible.map { e ->
             val key = mediaHistoryKey(e)
             Row(e.name, e.issue ?: "${String.format(Locale.ROOT,"%.2f",e.size / 1e9)} GB · ${e.files.size} file(s)${if(e.multipart) " · RAW (unverified)" else ""}",
-                progress = if (e.issue == null && key != null) ({ progressByKey[key] }) else null) { choose(e) }
+                progress = if (e.issue == null && key != null) ({ progressByKey[key] }) else null,
+                longPress = if(e.issue == null && key != null) ({ mediaActions(key,e.name,e,null) }) else null) { choose(e) }
         },sideFocus)
     }
-    private fun mediaHistoryKey(e: MediaEntry) = historyKey(chat?.id ?: 0L,e.files.map { it.messageId },e.files.map { it.size })
-    private fun choose(e: MediaEntry) {
+    private fun entryChatId(e: MediaEntry): Long = e.files.firstOrNull()?.scope?.substringBefore(':')?.toLongOrNull() ?: 0L
+    private fun mediaHistoryKey(e: MediaEntry) = historyKey(entryChatId(e),e.files.map { it.messageId },e.files.map { it.size })
+    private fun entrySource(e: MediaEntry): HistorySource? {
+        val key = mediaHistoryKey(e) ?: return null
+        return HistorySource(entryChatId(e),e.files.map { it.messageId },e.files.map { it.size }).takeIf { it.matches(key) }
+    }
+    private fun loadedEntry(key: String) = entries.firstOrNull { it.issue == null && mediaHistoryKey(it) == key }
+    private fun legacyMediaKey(e: MediaEntry) =
+        "${e.files.first().scope}:${e.files.joinToString(",") { it.id.toString() }}:${e.files.joinToString(",") { it.size.toString() }}"
+    private fun choose(e: MediaEntry, fromStart: Boolean = false, verifiedKey: String? = null) {
         if (busy) { status.text = "Wait for the current request"; return }
         if(e.issue != null) { status.text = e.issue; return }
+        val account = Telegram.accountId
+        if(account == 0L || !Telegram.isReady()) return
+        val key = mediaHistoryKey(e)
+        if(verifiedKey != null && verifiedKey != key) { status.text = "Media identity changed"; return }
         fun play() {
+            if(Telegram.accountId != account || !Telegram.isReady()) return
             val intent = Intent(this,PlayerActivity::class.java).apply {
-                putExtra("historyKey",mediaHistoryKey(e)); putExtra("name",e.name); putExtra("ids",e.files.map { it.id }.toIntArray()); putExtra("sizes",e.files.map { it.size }.toLongArray()); putExtra("scope",e.files.first().scope)
+                putExtra("historyKey",key); putExtra("name",e.name); putExtra("ids",e.files.map { it.id }.toIntArray()); putExtra("sizes",e.files.map { it.size }.toLongArray()); putExtra("scope",e.files.first().scope)
+                putExtra("fromStart",fromStart)
+                entrySource(e)?.let { source ->
+                    putExtra("historyChat",source.chatId); putExtra("historyMessages",source.messageIds.toLongArray())
+                }
             }
             val current = token
+            val launch = ++playLaunchSerial
             if(HistorySync.enabled(this)) status.text = "Checking shared progress…"
             HistorySync.beforePlayback(this) {
-                if(!busy && !exiting && !isFinishing && !isDestroyed && token == current) { PlayerActivity.closeExisting(); startActivity(intent) }
+                if(!busy && !exiting && !isFinishing && !isDestroyed && token == current && launch == playLaunchSerial && Telegram.accountId == account && Telegram.isReady()) {
+                    PlayerActivity.closeExisting(); startActivity(intent)
+                }
             }
         }
         if(e.multipart) AlertDialog.Builder(this).setTitle(e.name).setMessage("${e.files.size} contiguous numbered parts found. A missing final volume cannot be detected from names alone. Play these parts?").setNegativeButton("Cancel",null).setPositiveButton("Play") { _,_ -> play() }.show() else play()
     }
+    private fun historyPlay(record: HistoryRecord, fromStart: Boolean) {
+        if(busy) { status.text = "Wait for the current request"; return }
+        val account = Telegram.accountId
+        if(account == 0L || !Telegram.isReady()) return
+        // Refresh the snapshot's locator when other devices have since synchronized.
+        val current = HistorySync.entries(this).firstOrNull { it.key == record.key }
+        val source = current?.source ?: record.source
+        val loaded = loadedEntry(record.key)
+        if(source == null && loaded != null) { choose(loaded,fromStart,record.key); return }
+        if(source == null || !source.matches(record.key)) {
+            AlertDialog.Builder(this).setTitle("Source not yet known").setMessage(
+                "This older history entry has no Telegram source identifiers. Open the original file once from its chat to make it playable from History. No chat scan will be performed.")
+                .setPositiveButton("OK",null).show()
+            return
+        }
+        // Explicit click only: resolve exact messages, not a catalog scan.
+        task({
+            val files = source.messageIds.map { id ->
+                check(Telegram.accountId == account && Telegram.isReady()) { "Account changed" }
+                val m = Telegram.call(TdApi.GetMessage(source.chatId,id)) as TdApi.Message
+                check(m.chatId == source.chatId && m.id == id) { "Message identity changed" }
+                Telegram.file(m,"${source.chatId}:history") ?: error("Original media is no longer available")
+            }
+            source.resolve(record.key,files) ?: error("Original media or multipart layout changed")
+        }) { e -> if(Telegram.accountId == account) choose(e,fromStart,record.key) }
+    }
+    private fun mediaActions(key: String, name: String, entry: MediaEntry?, record: HistoryRecord?) {
+        val account = Telegram.accountId
+        if(account == 0L || !Telegram.isReady()) return
+        fun open(fromStart: Boolean) {
+            if(Telegram.accountId != account) return
+            if(entry != null) choose(entry,fromStart,key) else record?.let { historyPlay(it,fromStart) }
+        }
+        AlertDialog.Builder(this).setTitle(name).setItems(arrayOf("Resume playback","Play from beginning","Remove progress")) { _,index ->
+            when(index) {
+                0 -> open(false)
+                1 -> open(true)
+                2 -> AlertDialog.Builder(this).setTitle("Remove progress?")
+                    .setMessage("Reset the saved position and remove this entry from History. If enabled, the reset will synchronize to your other updated Relay devices. The Telegram files are not deleted.")
+                    .setNegativeButton("Cancel",null).setPositiveButton("Remove") { _,_ ->
+                        if(Telegram.accountId == account && Telegram.isReady()) {
+                            // A final checkpoint from a playing PiP instance must precede the reset.
+                            PlayerActivity.closeIfPlaying(key)
+                            HistorySync.remove(this,account,key,name,entry?.let { legacyMediaKey(it) })
+                            refreshFileProgress()
+                            status.text = "Progress removed"
+                        }
+                    }.show()
+            }
+        }.show()
+    }
     private fun historyMenu() {
-        if (Telegram.accountId == 0L) { status.text = "Waiting for account information"; return }
+        val account = Telegram.accountId
+        if (account == 0L) { status.text = "Waiting for account information"; return }
         val records = HistorySync.entries(this)
         val enabled = HistorySync.enabled(this)
-        val historyRows = records.take(100).map { r -> Row(r.name, progress = { r }) {} }
-        AlertDialog.Builder(this).setTitle("History / ${if(enabled) HistorySync.status else "Local only"}")
-            .setAdapter(rowAdapter(historyRows)) { _,_ -> }
-            .setNeutralButton(if(enabled) "Disable sync" else "Enable sync") { _,_ ->
-                if(enabled) HistorySync.enable(this,false)
-                else AlertDialog.Builder(this).setTitle("Sync via Saved Messages?")
-                    .setMessage("Relay uploads one JSON document per device to your Telegram Saved Messages: filenames, hashed media IDs, playback positions and durations, update times, completion flags and a random installation ID. Telegram cloud chats are NOT end-to-end encrypted. Relay does not add encryption to this JSON. No account tokens or media bytes are included. Disable sync to stop future synchronization; delete previous documents manually in Saved Messages if desired.")
-                    .setNegativeButton("Cancel",null).setPositiveButton("Enable") { _,_ -> HistorySync.enable(this,true) }.show()
-            }.setPositiveButton(if(enabled) "Sync now" else "Close") { _,_ -> if(enabled) { HistorySync.request(this); status.text = "History sync requested" } }
-            .show()
+        val historyRows = records.take(100).map { r -> Row(r.name, progress = { r }, longPress = { if(Telegram.accountId == account) mediaActions(r.key,r.name,null,r) }) {
+            if(Telegram.accountId == account) historyPlay(r,false)
+        } }
+        val dialog = AlertDialog.Builder(this).setTitle("History / ${if(enabled) HistorySync.status else "Local only"}")
+            .setAdapter(rowAdapter(historyRows)) { _,index -> historyRows.getOrNull(index)?.run?.invoke() }
+            .setNeutralButton("Sync settings") { _,_ -> if(Telegram.accountId == account) historySettings() }
+            .setNegativeButton("Close",null)
+            .setPositiveButton(if(enabled) "Sync now" else "Enable sync") { _,_ ->
+                if(Telegram.accountId == account) {
+                    if(enabled) { HistorySync.request(this); status.text = "History sync requested" } else historySettings()
+                }
+            }.create()
+        dialog.show()
+        dialog.listView.setOnItemLongClickListener { _,_,index,_ ->
+            val row = historyRows.getOrNull(index) ?: return@setOnItemLongClickListener false
+            dialog.dismiss()
+            if(Telegram.accountId == account) row.longPress?.invoke()
+            true
+        }
     }
+    private fun historySettings() {
+        val account = Telegram.accountId
+        if(account == 0L) return
+        val enabled = HistorySync.enabled(this)
+        val sources = HistorySync.sharesSources(this)
+        AlertDialog.Builder(this).setTitle("History synchronization")
+            .setItems(arrayOf(if(enabled) "Disable progress sync" else "Enable progress sync",
+                if(sources) "Stop sharing source identifiers" else "Share source identifiers (resume on other devices)")) { _,index ->
+                if(Telegram.accountId == account) when(index) {
+                    0 -> if(enabled) HistorySync.enable(this,false)
+                    else AlertDialog.Builder(this).setTitle("Sync via Saved Messages?")
+                        .setMessage("Relay uploads filenames, hashed media IDs, playback positions and durations, completion/reset flags, update times and a random installation ID. Telegram cloud chats are NOT end-to-end encrypted. No account tokens or media bytes are included. Source identifiers require separate permission. Disable sync to stop future synchronization; delete previous documents manually in Saved Messages if desired.")
+                        .setNegativeButton("Cancel",null).setPositiveButton("Enable") { _,_ -> if(Telegram.accountId == account) HistorySync.enable(this,true) }.show()
+                    1 -> if(sources) HistorySync.shareSources(this,false)
+                    else AlertDialog.Builder(this).setTitle("Share Telegram source identifiers?")
+                        .setMessage("When progress sync is on, Relay will additionally upload original chat IDs, ordered message IDs and part sizes in your Saved Messages JSON to allow direct playback on other devices. These identifiers may reveal the original source. Telegram does not end-to-end encrypt Saved Messages. Upgrade your other Relay devices first. You can turn this off at any time; previously uploaded documents may still contain identifiers.")
+                        .setNegativeButton("Cancel",null).setPositiveButton("Allow") { _,_ -> if(Telegram.accountId == account) HistorySync.shareSources(this,true) }.show()
+                }
+            }.setNegativeButton("Close",null).show()
+    }
+    override fun onStart() { super.onStart(); foldObserver.start() }
+    override fun onStop() { foldObserver.stop(); super.onStop() }
     override fun onResume() {
         super.onResume(); if (exiting) return; active = true; Telegram.activityResumed()
         watchHistory(); refreshFileProgress(); HistorySync.request(this); startPinLookup()
     }
     override fun onPause() { stopPinLookup(); Telegram.activityPaused(); active = false; stopWatchingHistory(); super.onPause() }
     override fun onConfigurationChanged(newConfig: Configuration) {
-        super.onConfigurationChanged(newConfig); if(exiting || busy) return; when(screen) { "files" -> showFiles(); "topics" -> showTopics(); "chats" -> showChats(); "auth" -> if (Telegram.auth is TdApi.AuthorizationStateWaitOtherDeviceConfirmation) renderAuth() }
+        super.onConfigurationChanged(newConfig); if(exiting || busy) return; browserSplit = fold?.split(root); applyBrowserFold(); when(screen) { "files" -> showFiles(); "topics" -> showTopics(); "chats" -> showChats(); "auth" -> if (Telegram.auth is TdApi.AuthorizationStateWaitOtherDeviceConfirmation) renderAuth() }
     }
     @Deprecated("Legacy API intentionally supported on Android TV") override fun onBackPressed() {
         if (exiting) return
@@ -772,5 +942,5 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode,resultCode,data)
         if (requestCode == 718) updater.permissionResult()
     }
-    override fun onDestroy() { stopPinLookup(); pinWorker.shutdownNow(); stopWatchingHistory(); Telegram.remove(authListener); worker.shutdownNow(); updater.close(); super.onDestroy() }
+    override fun onDestroy() { foldObserver.stop(); stopPinLookup(); pinWorker.shutdownNow(); stopWatchingHistory(); Telegram.remove(authListener); worker.shutdownNow(); updater.close(); super.onDestroy() }
 }

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.22 — Playable history and foldable layouts
+
+- Resume directly from History and add long-press actions for resuming, restarting or removing progress. Store validated local chat/message locators on playback; resolve exact message IDs for single and raw multipart files without catalog scans. Legacy hash-only records become playable when their original file is known.
+- Synchronize progress removal using reset markers with last-event-wins merging; keep optional raw source identifier sharing separate from existing Saved Messages progress consent, disabled by default. Preserve the existing V1 JSON format and bounded retention.
+- Detect separating fold geometry with AndroidX WindowManager, adapt adjacent catalog panels in book mode and place video/DBG above native Media3 controls and the optional clock in tabletop mode. Reuse the active playback instance; preserve ordinary screen, TV and PiP layout behavior.
+- Add bounded local playback error reports and five JVM checks for locator validation, reset merging, legacy locator handling, fold geometry and error diagnostics. No changes to stream ranges, buffering, FFmpeg selection, updater or signing. Android build and device validation pending.
+
 ## 0.1.21 — Startup diagnostics
 
 - Trace player preparation, first source open/byte, track discovery, audio/video decoder initialization, READY, initial playback and buffer at READY on a common monotonic clock. Capture reader bytes and app UID receive delta at the first-frame callback.
