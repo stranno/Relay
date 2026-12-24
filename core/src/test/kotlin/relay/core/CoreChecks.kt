@@ -55,7 +55,7 @@ fun main() {
     test("raw grouping sorts parts; separate scopes") {
         fun f(id: Int, name: String, scope: String = "a") = RemoteFile(id,name,100,scope)
         val g = Catalog.group(listOf(f(2,"Film.mkv.002"),f(1,"Film.mkv.001"),f(3,"Film.mkv.001","b"),f(4,"Other.mp4"),f(5,"test.rar.001")))
-        check(g.size == 3); check(g.any { it.files.map { p -> p.id } == listOf(1,2) && it.issue == null }); check(g.any { it.issue != null }); check(g.any { it.name == "Other.mp4" })
+        check(g.size == 4); check(g.any { it.archive == ArchiveKind.RAR_BINARY }); check(g.any { it.files.map { p -> p.id } == listOf(1,2) && it.issue == null }); check(g.any { it.issue != null }); check(g.any { it.name == "Other.mp4" })
     }
     test("missing and duplicate parts rejected") {
         fun f(id: Int,n: String) = RemoteFile(id,"Movie.mkv.$n",1,"a")
@@ -365,5 +365,6 @@ fun main() {
         check("ERROR_CODE_IO_UNSPECIFIED" in report && "IOException" in report && "Reader.read:17" in report)
         check("private" !in report && report.length <= 800)
     }
+    archiveChecks { name,fn -> test(name,fn) }
     println("$passed checks passed")
 }

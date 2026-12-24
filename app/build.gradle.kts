@@ -29,7 +29,7 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = relayBuildCode
-        versionName = "0.1.22"
+        versionName = "0.1.23"
         buildConfigField("String", "UPDATE_REPO", "\"$relayRepo\"")
         buildConfigField("int", "TELEGRAM_API_ID", (relayApiId.toIntOrNull() ?: 0).toString())
         buildConfigField("String", "TELEGRAM_API_HASH", "\"$relayApiHash\"")
@@ -59,6 +59,7 @@ dependencies {
     implementation(project(":core"))
     implementation("androidx.core:core:1.13.1")
     implementation("androidx.window:window-java:1.4.0")
+    implementation("org.tukaani:xz:1.10") // Bounded 7z metadata only
     implementation("io.github.tdlib-android:core:0.1.4")
     implementation("androidx.media3:media3-exoplayer:1.6.1")
     implementation("androidx.media3:media3-ui:1.6.1")

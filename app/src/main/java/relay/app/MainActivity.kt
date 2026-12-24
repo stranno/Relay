@@ -31,6 +31,9 @@ import relay.core.RemoteFile
 import relay.core.historyKey
 import relay.core.HistoryRecord
 import relay.core.HistorySource
+import relay.core.Episodes
+import relay.core.NextEpisodeMode
+import relay.core.nextEpisodeSeconds
 import relay.core.FoldSplit
 import relay.core.progressPercent
 import java.util.concurrent.Executors
@@ -632,14 +635,19 @@ class MainActivity : Activity() {
         }
     }
     private fun playbackOverlays() {
-        if (!PlayerActivity.supportsGestures(this)) { playbackOptions(); return }
+        if (!PlayerActivity.supportsGestures(this)) {
+            AlertDialog.Builder(this).setTitle("Playback settings").setItems(arrayOf("Overlays, audio and cache","Next episode")) { _,index ->
+                if(index == 0) playbackOptions() else episodeSettings()
+            }.setNegativeButton("Close",null).show()
+            return
+        }
         val settings = getSharedPreferences("playback",Context.MODE_PRIVATE)
         val mode = PlaybackScreenMode.from(settings.getString("screenMode",null))
         val doubleTap = settings.getBoolean("doubleTapSeek",false)
         AlertDialog.Builder(this).setTitle("Playback settings")
             .setItems(arrayOf("Screen mode: ${mode.label}",
                 "Seek controls: ${if(doubleTap) "Double-tap seek" else "Native player buttons"}",
-                "Overlays, audio, gestures and cache")) { _,index ->
+                "Overlays, audio, gestures and cache","Next episode")) { _,index ->
                 when(index) {
                     0 -> {
                         val modes = PlaybackScreenMode.available()
@@ -655,8 +663,32 @@ class MainActivity : Activity() {
                             dialog.dismiss(); playbackOverlays()
                         }.setNegativeButton("Cancel",null).show()
                     2 -> playbackOptions()
+                    3 -> episodeSettings()
                 }
             }.setPositiveButton("Close",null).show()
+    }
+    private fun episodeSettings() {
+        val settings = getSharedPreferences("playback",Context.MODE_PRIVATE)
+        val mode = NextEpisodeMode.from(settings.getString("nextEpisodeMode",null))
+        val seconds = nextEpisodeSeconds(settings.getInt("nextEpisodeSeconds",15))
+        val preload = settings.getBoolean("nextEpisodePrefetch",true)
+        AlertDialog.Builder(this).setTitle("Next episode").setItems(arrayOf(
+            "Mode: ${mode.label}","Show before ending: $seconds seconds","Preload next episode: ${if(preload) "On" else "Off"}"
+        )) { _,index ->
+            when(index) {
+                0 -> AlertDialog.Builder(this).setTitle("Next episode mode").setSingleChoiceItems(
+                    NextEpisodeMode.entries.map { it.label }.toTypedArray(),mode.ordinal) { d,i ->
+                    settings.edit().putString("nextEpisodeMode",NextEpisodeMode.entries[i].key).apply(); d.dismiss(); episodeSettings()
+                }.setNegativeButton("Cancel",null).show()
+                1 -> {
+                    val values = listOf(5,15,30)
+                    AlertDialog.Builder(this).setTitle("Show before ending").setSingleChoiceItems(values.map { "$it seconds" }.toTypedArray(),values.indexOf(seconds)) { d,i ->
+                        settings.edit().putInt("nextEpisodeSeconds",values[i]).apply(); d.dismiss(); episodeSettings()
+                    }.setNegativeButton("Cancel",null).show()
+                }
+                2 -> { settings.edit().putBoolean("nextEpisodePrefetch",!preload).apply(); episodeSettings() }
+            }
+        }.setNegativeButton("Close",null).show()
     }
     private fun playbackOptions() {
         val settings = getSharedPreferences("playback",Context.MODE_PRIVATE)
@@ -754,17 +786,13 @@ class MainActivity : Activity() {
         watchHistory(); progressByKey = HistorySync.entries(this).associateBy { it.key }
         splitBody(visible.map { e ->
             val key = mediaHistoryKey(e)
-            Row(e.name, e.issue ?: "${String.format(Locale.ROOT,"%.2f",e.size / 1e9)} GB · ${e.files.size} file(s)${if(e.multipart) " · RAW (unverified)" else ""}",
+            Row(e.name, e.issue ?: "${String.format(Locale.ROOT,"%.2f",e.size / 1e9)} GB · ${e.files.size} file(s)${if(e.archive != null) " · ${e.archive?.name} (inspect on play)" else if(e.multipart) " · RAW (unverified)" else ""}",
                 progress = if (e.issue == null && key != null) ({ progressByKey[key] }) else null,
                 longPress = if(e.issue == null && key != null) ({ mediaActions(key,e.name,e,null) }) else null) { choose(e) }
         },sideFocus)
     }
     private fun entryChatId(e: MediaEntry): Long = e.files.firstOrNull()?.scope?.substringBefore(':')?.toLongOrNull() ?: 0L
     private fun mediaHistoryKey(e: MediaEntry) = historyKey(entryChatId(e),e.files.map { it.messageId },e.files.map { it.size })
-    private fun entrySource(e: MediaEntry): HistorySource? {
-        val key = mediaHistoryKey(e) ?: return null
-        return HistorySource(entryChatId(e),e.files.map { it.messageId },e.files.map { it.size }).takeIf { it.matches(key) }
-    }
     private fun loadedEntry(key: String) = entries.firstOrNull { it.issue == null && mediaHistoryKey(it) == key }
     private fun legacyMediaKey(e: MediaEntry) =
         "${e.files.first().scope}:${e.files.joinToString(",") { it.id.toString() }}:${e.files.joinToString(",") { it.size.toString() }}"
@@ -777,13 +805,13 @@ class MainActivity : Activity() {
         if(verifiedKey != null && verifiedKey != key) { status.text = "Media identity changed"; return }
         fun play() {
             if(Telegram.accountId != account || !Telegram.isReady()) return
-            val intent = Intent(this,PlayerActivity::class.java).apply {
-                putExtra("historyKey",key); putExtra("name",e.name); putExtra("ids",e.files.map { it.id }.toIntArray()); putExtra("sizes",e.files.map { it.size }.toLongArray()); putExtra("scope",e.files.first().scope)
-                putExtra("fromStart",fromStart)
-                entrySource(e)?.let { source ->
-                    putExtra("historyChat",source.chatId); putExtra("historyMessages",source.messageIds.toLongArray())
-                }
-            }
+            val settings = getSharedPreferences("playback",Context.MODE_PRIVATE)
+            // History can use the current topic snapshot only when the exact media is known there.
+            val currentEntry = key?.let { loadedEntry(it) } ?: e
+            val queue = if(NextEpisodeMode.from(settings.getString("nextEpisodeMode",null)) == NextEpisodeMode.OFF ||
+                topic == null || !currentEntry.files.all { it.scope == "${chat?.id}:${topic?.id}" }) emptyList()
+                else Episodes.queue(currentEntry,entries)
+            val intent = PlaybackLaunch.intent(this,e,fromStart,queue)
             val current = token
             val launch = ++playLaunchSerial
             if(HistorySync.enabled(this)) status.text = "Checking shared progress…"
@@ -793,7 +821,7 @@ class MainActivity : Activity() {
                 }
             }
         }
-        if(e.multipart) AlertDialog.Builder(this).setTitle(e.name).setMessage("${e.files.size} contiguous numbered parts found. A missing final volume cannot be detected from names alone. Play these parts?").setNegativeButton("Cancel",null).setPositiveButton("Play") { _,_ -> play() }.show() else play()
+        if(e.multipart && e.archive == null) AlertDialog.Builder(this).setTitle(e.name).setMessage("${e.files.size} contiguous numbered parts found. A missing final volume cannot be detected from names alone. Play these parts?").setNegativeButton("Cancel",null).setPositiveButton("Play") { _,_ -> play() }.show() else play()
     }
     private fun historyPlay(record: HistoryRecord, fromStart: Boolean) {
         if(busy) { status.text = "Wait for the current request"; return }

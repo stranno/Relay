@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.23 — Next episode and stored archives (experimental)
+
+- Add a native next-episode prompt with Off / Manual / Automatic modes, configurable 5 / 15 / 30 second end window, Play now / Cancel and a bounded same-topic consecutive episode queue. Optional low-priority 512 KiB preloading avoids a second player or scan.
+- Stream uncompressed RAR4/RAR5, 7z Copy, ZIP/ZIP64 Store and TAR directly from bounded archive metadata and virtual physical slices, including native volumes and numbered binary parts. Decode only bounded 7z metadata when necessary; no compressed-media decompression or extraction.
+- Integrate archive playback with the existing history identity, remote/touch UI and diagnostic timing; retain the raw binary streaming and Media3 buffer policy. Add format, grouping, rejection, 64-bit seek and episode queue checks. On-device and signed APK validation pending.
+
 ## 0.1.22 — Playable history and foldable layouts
 
 - Resume directly from History and add long-press actions for resuming, restarting or removing progress. Store validated local chat/message locators on playback; resolve exact message IDs for single and raw multipart files without catalog scans. Legacy hash-only records become playable when their original file is known.

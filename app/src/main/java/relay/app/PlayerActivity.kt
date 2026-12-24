@@ -48,6 +48,13 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.PlayerControlView
 import android.widget.LinearLayout
+import org.drinkless.tdlib.TdApi
+import relay.core.ArchiveKind
+import relay.core.ArchiveException
+import relay.core.StoredArchives
+import relay.core.NextEpisodeMode
+import relay.core.nextEpisodeSeconds
+import relay.core.nextEpisodeRemaining
 import relay.core.FoldSplit
 import relay.core.HistorySource
 import relay.core.playbackErrorReport
@@ -94,6 +101,26 @@ class PlayerActivity: Activity() {
     private var media: VirtualMedia? = null
     private var reader: TdRangeReader? = null
     private var map: PieceMap? = null
+    private var physicalMap: PieceMap? = null
+    private var archiveKind: ArchiveKind? = null
+    private var archiveReader: TdRangeReader? = null
+    private var archiveWorker: Thread? = null
+    private var archiveGeneration = 0
+    private var archiveStatus: TextView? = null
+    private var archiveResolveMs = 0L
+    private var started = false
+    private var foreground = false
+    private var actualName = ""
+    private var nextQueue = arrayListOf<Bundle>()
+    private var nextMode = NextEpisodeMode.MANUAL
+    private var nextSeconds = 15
+    private var nextPanel: NextEpisodePanel? = null
+    private var nextCancelled = false
+    private var nextArmed = false
+    private var advancing = false
+    private var prefetchRequested = false
+    private var prefetchId = -1
+    private var nextPanelTouch = false
     private lateinit var view: PlayerView
     private lateinit var playbackLayout: FrameLayout
     private var nativeControls: View? = null
@@ -157,7 +184,7 @@ class PlayerActivity: Activity() {
         fun closeIfPlaying(historyKey: String) {
             if(current.get()?.stableKey == historyKey) closeExisting()
         }
-        fun hasActivePlayback(): Boolean = current.get()?.player != null
+        fun hasActivePlayback(): Boolean = current.get()?.let { it.player != null || it.archiveWorker != null } == true
         // Kept only in this process, without exception messages or personal data.
         private var lastPlaybackError: String? = null
         fun supportsGestures(context: Context): Boolean =
@@ -194,11 +221,13 @@ class PlayerActivity: Activity() {
             }
             if (showClock && !isInPictureInPictureMode) updateClock()
             if (debug && !isInPictureInPictureMode) player?.let { p -> diagnostics?.let {
-                stats.text = it.text(p, name, reader?.status ?: "Idle") +
+                stats.text = it.text(p, actualName, reader?.status ?: "Idle") +
+                    (if(archiveKind != null) "\nArchive: ${archiveKind} / metadata ${archiveResolveMs} ms" else "") +
                     (if(foldSplit != null) "\nFold: ${if(tabletop) "tabletop" else "safe region"}" else "") +
                     (lastPlaybackError?.let { report -> "\nLast playback error: $report" } ?: "")
             } }
-            handler.postDelayed(this,1000)
+            player?.let { updateNext(it) }
+            if(player != null && !leaving) handler.postDelayed(this,1000)
         }
     }
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -210,7 +239,14 @@ class PlayerActivity: Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val ids = intent.getIntArrayExtra("ids"); val sizes = intent.getLongArrayExtra("sizes")
         if(ids == null || sizes == null || ids.isEmpty() || ids.size != sizes.size) { finish(); return }
-        map = PieceMap(ids.indices.map { Piece(ids[it],sizes[it]) }); name = intent.getStringExtra("name") ?: "Media"
+        val physical = runCatching { PieceMap(ids.indices.map { Piece(ids[it],sizes[it]) }) }.getOrNull()
+        if(physical == null) { finish(); return }
+        physicalMap = physical
+        val archive = intent.getStringExtra("archive")
+        archiveKind = archive?.let { runCatching { ArchiveKind.valueOf(it) }.getOrNull() }
+        if(archive != null && archiveKind == null) { finish(); return }
+        map = if(archiveKind == null) physical else null
+        name = intent.getStringExtra("name") ?: "Media"; actualName = name
         key = "${intent.getStringExtra("scope")}:${ids.joinToString(",")}:${sizes.joinToString(",")}"
         stableKey = intent.getStringExtra("historyKey")
         playbackAccount = Telegram.accountId
@@ -254,6 +290,26 @@ class PlayerActivity: Activity() {
             isClickable = false; isFocusable = false
         }
         layout.addView(clock,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.END).apply { topMargin = dp(16); marginEnd = dp(20) })
+        if(archiveKind != null) {
+            archiveStatus = TextView(this).apply {
+                text = "Reading archive metadata…"; setTextColor(Color.WHITE)
+                typeface = android.graphics.Typeface.MONOSPACE; textSize = 15f; gravity = Gravity.CENTER
+                setPadding(dp(16),dp(12),dp(16),dp(12))
+            }
+            layout.addView(archiveStatus,FrameLayout.LayoutParams(-1,-2,Gravity.CENTER))
+        }
+        nextMode = NextEpisodeMode.from(playbackPrefs.getString("nextEpisodeMode",null))
+        nextSeconds = nextEpisodeSeconds(playbackPrefs.getInt("nextEpisodeSeconds",15))
+        nextQueue = PlaybackLaunch.queue(intent)
+        val next = PlaybackLaunch.first(nextQueue)
+        if(nextMode != NextEpisodeMode.OFF && next != null) {
+            nextPanel = NextEpisodePanel(this,next.getString("name") ?: "", { advanceEpisode() }, {
+                nextCancelled = true; hideNextPanel(); cancelPrefetch()
+            })
+            layout.addView(nextPanel,FrameLayout.LayoutParams(dp(320),-2,Gravity.BOTTOM or Gravity.RIGHT).apply {
+                rightMargin = dp(16); bottomMargin = dp(76)
+            })
+        }
         if (verticalGestures || doubleTapSeek) {
             if (verticalGestures) volumeControlStream = AudioManager.STREAM_MUSIC
             gestures = PlaybackGestures(this,layout,verticalGestures,doubleTapSeek,
@@ -273,6 +329,19 @@ class PlayerActivity: Activity() {
         applyScreenMode()
     }
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if(event.actionMasked == MotionEvent.ACTION_DOWN) {
+            nextPanelTouch = nextPanel?.let { panel ->
+                if(panel.visibility != View.VISIBLE) false else {
+                    val xy = IntArray(2); panel.getLocationOnScreen(xy)
+                    event.rawX >= xy[0] && event.rawX < xy[0]+panel.width &&
+                        event.rawY >= xy[1] && event.rawY < xy[1]+panel.height
+                }
+            } ?: false
+        }
+        if(nextPanelTouch) {
+            if(event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) nextPanelTouch = false
+            return super.dispatchTouchEvent(event)
+        }
         val controls = gestures
         if (controls == null || !::view.isInitialized || isInPictureInPictureMode || foldSplit != null ||
             (event.source and android.view.InputDevice.SOURCE_TOUCHSCREEN) != android.view.InputDevice.SOURCE_TOUCHSCREEN)
@@ -345,7 +414,7 @@ class PlayerActivity: Activity() {
         if(!::playbackLayout.isInitialized || !::view.isInitialized || isFinishing || isDestroyed) return
         val split = if(isInPictureInPictureMode) null else fold?.split(playbackLayout)
         val w = playbackLayout.width; val h = playbackLayout.height
-        if(!force && split == foldSplit && (split == null || (w == foldWidth && h == foldHeight))) return
+        if(!force && split == foldSplit && w == foldWidth && h == foldHeight) return
         foldWidth = w; foldHeight = h
         val wasTabletop = tabletop
         foldSplit = split
@@ -420,6 +489,16 @@ class PlayerActivity: Activity() {
         val clockStart = if(rtl) right+r else left+l
         if(clockParams.marginEnd != end || clockParams.topMargin != clockTop || clockParams.marginStart != clockStart) {
             clockParams.marginEnd = end; clockParams.topMargin = clockTop; clockParams.marginStart = clockStart; clock.layoutParams = clockParams
+        }
+        nextPanel?.let { panel ->
+            val w = playbackLayout.width
+            val lp = panel.layoutParams as FrameLayout.LayoutParams
+            val rm = right+r+dp(12)
+            val bm = bottom+b+dp(if(tabletop) 8 else 76)
+            val width = minOf(dp(320),(w-left-l-rm-dp(12)).coerceAtLeast(1))
+            if(w > 0 && (lp.width != width || lp.rightMargin != rm || lp.bottomMargin != bm)) {
+                lp.width = width; lp.rightMargin = rm; lp.bottomMargin = bm; panel.layoutParams = lp
+            }
         }
         gestures?.setSafeInsets(s[0],s[2])
     }
@@ -531,7 +610,7 @@ class PlayerActivity: Activity() {
         super.onPictureInPictureModeChanged(inPictureInPictureMode,newConfig)
         if (!::view.isInitialized) return
         gestures?.pipChanged(inPictureInPictureMode)
-        if (inPictureInPictureMode) view.hideController()
+        if (inPictureInPictureMode) { view.hideController(); hideNextPanel(); cancelPrefetch(); nextArmed = false }
         view.useController = !inPictureInPictureMode
         refreshFold(force = true)
         stats.visibility = if (debug && !inPictureInPictureMode) View.VISIBLE else View.GONE
@@ -543,8 +622,8 @@ class PlayerActivity: Activity() {
     @Deprecated("Legacy API intentionally supported on Android TV") override fun onBackPressed() {
         leaving = true; updatePip(); finish()
     }
-    override fun onResume() { super.onResume(); Telegram.activityResumed(); applyScreenMode(); updatePip() }
-    override fun onPause() { gestures?.clear(); Telegram.activityPaused(); super.onPause() }
+    override fun onResume() { super.onResume(); foreground = true; Telegram.activityResumed(); applyScreenMode(); updatePip() }
+    override fun onPause() { foreground = false; nextArmed = false; hideNextPanel(); cancelPrefetch(); gestures?.clear(); Telegram.activityPaused(); super.onPause() }
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) applyScreenMode() else gestures?.clear()
@@ -557,8 +636,41 @@ class PlayerActivity: Activity() {
         if (::playbackLayout.isInitialized && screenMode.edgeToEdge) ViewCompat.requestApplyInsets(playbackLayout)
     }
     override fun onStart() {
-        super.onStart(); foldObserver.start(); val m = map ?: return
-        if (player != null || isFinishing) return
+        super.onStart()
+        if(leaving || isFinishing || !::view.isInitialized) return
+        started = true; foldObserver.start()
+        val m = map
+        if(m == null) resolveArchive() else startPlayback(m)
+    }
+    private fun resolveArchive() {
+        val physical = physicalMap ?: return
+        val kind = archiveKind ?: return
+        if(!started || leaving || archiveWorker != null || map != null) return
+        val generation = archiveGeneration
+        val began = android.os.SystemClock.elapsedRealtime()
+        val r = TdRangeReader(this,StartupProbe(began),recycleCache=false,window=128L*1024)
+        archiveReader = r
+        archiveWorker = Thread({
+            val outcome = runCatching { r.use { StoredArchives.resolve(kind,physical,it,SevenHeaderDecoder) } }
+            handler.post {
+                archiveReader = null; archiveWorker = null
+                if(!started || leaving || isFinishing || isDestroyed || Telegram.accountId != playbackAccount) return@post
+                if(generation != archiveGeneration) { resolveArchive(); return@post }
+                outcome.onSuccess { result ->
+                    archiveResolveMs = android.os.SystemClock.elapsedRealtime()-began
+                    actualName = result.name; map = result.map; archiveStatus?.visibility = View.GONE
+                    startPlayback(result.map)
+                }.onFailure { error ->
+                    archiveStatus?.text = "Archive could not be opened"
+                    android.app.AlertDialog.Builder(this).setTitle("Archive not supported")
+                        .setMessage(if(error is ArchiveException) error.message else "Could not read archive metadata. Check all volumes and your connection.")
+                        .setPositiveButton("Close") { _,_ -> finish() }.setOnCancelListener { finish() }.show()
+                }
+            }
+        },"Relay archive metadata").apply { start() }
+    }
+    private fun startPlayback(m: PieceMap) {
+        if(player != null || isFinishing || leaving || !started) return
         played = false; completedSaved = false; sourceCheckpointed = false; lastSaved = resume; lastSavedAt = android.os.SystemClock.elapsedRealtime(); lastUploadAt = lastSavedAt
         val startup = StartupProbe(android.os.SystemClock.elapsedRealtime())
         val r = TdRangeReader(this,startup,recycleCache = playbackPrefs.getBoolean("limitCache",true), aggressive = playbackPrefs.getBoolean("legacyCache",false)); reader = r; val source = VirtualMedia(m,r); media = source
@@ -581,22 +693,96 @@ class PlayerActivity: Activity() {
         p.addAnalyticsListener(d); p.addListener(d)
         p.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) { updatePip() }
+            override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo,newPosition: Player.PositionInfo,reason: Int) {
+                if(reason == Player.DISCONTINUITY_REASON_SEEK) { nextArmed = false; hideNextPanel(); cancelPrefetch() }
+            }
+            override fun onPlaybackStateChanged(state: Int) {
+                if(player !== p || leaving) return
+                if(state == Player.STATE_ENDED) checkpoint(p,true)
+                updateNext(p)
+            }
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if(player === p && !leaving) {
+                    if(isPlaying) played = true
+                    updateNext(p)
+                }
+            }
         })
         p.addListener(object:Player.Listener {
             override fun onPlayerError(error:PlaybackException) {
+                nextCancelled = true; hideNextPanel(); cancelPrefetch()
                 val report = playbackErrorReport(error.errorCodeName,error)
                 lastPlaybackError = report
                 if(!isFinishing && !isDestroyed) android.app.AlertDialog.Builder(this@PlayerActivity).setTitle("Playback error")
                     .setMessage(report).setPositiveButton("Close") { _,_ -> finish() }.show()
             }
         })
-        val uri = Uri.Builder().scheme("relay").authority("stream").appendPath(name).build()
+        val uri = Uri.Builder().scheme("relay").authority("stream").appendPath(actualName).build()
         val item = MediaItem.fromUri(uri)
         p.setMediaSource(ProgressiveMediaSource.Factory(DataSource.Factory { VirtualDataSource(source, head, startup) }).createMediaSource(item),resume)
         p.playWhenReady = playWhenReady; d.markPrepare(); p.prepare(); updatePip(); handler.post(ticker)
     }
-    private fun checkpoint(p: ExoPlayer, flush: Boolean) {
+    private fun hideNextPanel() {
+        nextPanel?.let {
+            if(it.visibility == View.VISIBLE) {
+                if(it.hasFocus()) (if(tabletop) tabletopControls else view)?.requestFocus()
+                it.visibility = View.GONE
+            }
+        }
+    }
+    private fun cancelPrefetch() {
+        val id = prefetchId
+        prefetchId = -1
+        if(id > 0 && Telegram.isReady() && Telegram.accountId == playbackAccount)
+            runCatching { Telegram.send(TdApi.CancelDownloadFile(id,false)) }
+    }
+    private fun prefetchNext(p: ExoPlayer) {
+        if(prefetchRequested || !playbackPrefs.getBoolean("nextEpisodePrefetch",true) || !p.isPlaying ||
+            !Telegram.isReady() || Telegram.accountId != playbackAccount ||
+            (p.totalBufferedDuration < 8000 && p.bufferedPosition < p.duration-250)) return
+        val next = PlaybackLaunch.first(nextQueue) ?: return
+        val id = next.getIntArray("ids")?.firstOrNull() ?: return
+        val size = next.getLongArray("sizes")?.firstOrNull() ?: return
+        if(physicalMap?.pieces?.any { it.fileId == id } != false) return
+        prefetchRequested = true; prefetchId = id
+        runCatching { Telegram.send(TdApi.DownloadFile(id,4,0,minOf(512L*1024,size),false)) }
+    }
+    private fun updateNext(p: ExoPlayer) {
+        val panel = nextPanel ?: return
+        if(nextCancelled || leaving || advancing || !foreground || isInPictureInPictureMode || p.playerError != null) {
+            hideNextPanel(); cancelPrefetch(); return
+        }
         val ended = p.playbackState == Player.STATE_ENDED
+        val left = if(ended) 0L else nextEpisodeRemaining(p.duration,p.currentPosition,p.playbackParameters.speed,nextSeconds)
+        if(left == null) { nextArmed = false; hideNextPanel(); cancelPrefetch(); return }
+        if(p.isPlaying) nextArmed = true
+        if(!played && !nextArmed && !ended) { hideNextPanel(); cancelPrefetch(); return }
+        if(ended && nextMode == NextEpisodeMode.AUTOMATIC && nextArmed) {
+            handler.post {
+                if(player === p && p.playbackState == Player.STATE_ENDED && nextArmed) advanceEpisode()
+            }
+            return
+        }
+        if(panel.visibility != View.VISIBLE) {
+            panel.visibility = View.VISIBLE; panel.bringToFront()
+            if(!panel.isInTouchMode) panel.focusCancel()
+        }
+        panel.update(left,nextSeconds,nextMode,ended)
+        if(p.isPlaying && !ended) prefetchNext(p) else cancelPrefetch()
+    }
+    private fun advanceEpisode() {
+        if(leaving || advancing || nextCancelled || !foreground || isInPictureInPictureMode ||
+            !Telegram.isReady() || Telegram.accountId != playbackAccount) return
+        if(player == null) return
+        val launch = PlaybackLaunch.advance(this,nextQueue) ?: return
+        advancing = true; leaving = true
+        // Explicit play now from the end prompt counts as completing this episode.
+        // The release checkpoint records completion rather than a partial position.
+        stopPlayback(markCompleted=true)
+        startActivity(launch); finish()
+    }
+    private fun checkpoint(p: ExoPlayer, flush: Boolean, markCompleted: Boolean = false) {
+        val ended = markCompleted || p.playbackState == Player.STATE_ENDED
         if((!played && !ended) || playbackAccount == 0L || Telegram.accountId != playbackAccount) return
         val pos = if(ended) 0L else p.currentPosition.coerceAtLeast(0)
         val now = android.os.SystemClock.elapsedRealtime(); lastSavedAt = now
@@ -609,11 +795,13 @@ class PlayerActivity: Activity() {
         }
         if(flush || now-lastUploadAt >= 120000) { lastUploadAt = now; HistorySync.request(this) }
     }
-    private fun stopPlayback() {
+    private fun stopPlayback(markCompleted: Boolean = false) {
+        started = false; archiveGeneration++; archiveReader?.cancel(); archiveWorker?.interrupt()
+        hideNextPanel(); cancelPrefetch(); nextArmed = false
         gestures?.clear()
         handler.removeCallbacks(ticker)
         diagnostics?.close(); diagnostics = null
-        player?.let { p -> checkpoint(p,true); resume = if(p.playbackState == Player.STATE_ENDED) 0 else p.currentPosition.coerceAtLeast(0); playWhenReady = p.playWhenReady
+        player?.let { p -> checkpoint(p,true,markCompleted); resume = if(markCompleted || p.playbackState == Player.STATE_ENDED) 0 else p.currentPosition.coerceAtLeast(0); playWhenReady = p.playWhenReady
             // Checkpoints update local and portable history only after actual playback.
             tabletopControls?.player = null
             view.player = null

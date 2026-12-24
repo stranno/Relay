@@ -11,6 +11,7 @@ Relay's own source is licensed under GNU GPL version 3 only (GPL-3.0-only); see 
 | AndroidX Media3 ExoPlayer and UI | 1.6.1, Apache 2.0 | [Media3 1.6.1](https://github.com/androidx/media/tree/1.6.1) |
 | Media3 FFmpeg audio renderer and JNI bridge | 1.6.1, Apache 2.0; unmodified upstream Java/C++ with a local build definition | [Exact upstream commit](https://github.com/androidx/media/tree/839c4a90f2ab36e48be73e1b5e907f3283dce72e/libraries/decoder_ffmpeg) |
 | FFmpeg native code | 6.1.7, source generally LGPL-2.1-or-later; compiled with GPLv3+ enabled | [Exact source commit](https://github.com/FFmpeg/FFmpeg/tree/64f08760e20e4b48b5278f1cc1f8829f3c198f5c) |
+| XZ for Java (bounded 7z metadata only) | 1.10, 0BSD | [XZ for Java v1.10](https://github.com/tukaani-project/xz-java/tree/v1.10), see 0BSD-XZ.txt |
 | ZXing Core | 3.5.4, Apache 2.0 | [ZXing 3.5.4](https://github.com/zxing/zxing/tree/zxing-3.5.4) |
 | Kotlin runtime | resolved version in DEPENDENCIES.txt, Apache 2.0 | [Kotlin](https://github.com/JetBrains/kotlin) |
 | OpenSSL (native TDLib build dependency) | community v0.1.4 Dockerfile declares OpenSSL 3.5.9, Apache 2.0 | [OpenSSL source](https://github.com/openssl/openssl/tree/openssl-3.5.9) |
