@@ -60,7 +60,7 @@ dependencies {
     implementation("androidx.core:core:1.13.1")
     implementation("androidx.window:window-java:1.4.0")
     implementation("org.tukaani:xz:1.10") // Bounded 7z metadata only
-    implementation("io.github.tdlib-android:core:0.1.4")
+    implementation("io.github.tdlib-android:core:0.1.6")
     implementation("androidx.media3:media3-exoplayer:1.6.1")
     implementation("androidx.media3:media3-ui:1.6.1")
     implementation("androidx.media3:media3-decoder:1.6.1")
