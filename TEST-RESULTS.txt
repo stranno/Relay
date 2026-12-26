@@ -85,3 +85,17 @@ PASS 50 standalone JVM checks using Kotlin 2.1.21 / Java 17-compatible bytecode.
 PASS byte-for-byte reconstruction of generated 200,123-byte synthetic media payloads from RAR 6.24 Store (RAR4 and RAR5 single and four-part native volumes, RAR4 legacy .r00 numbering); 7-Zip 25.01 Copy (single and four binary volumes, plain and LZMA-encoded metadata, including a 50-sidecar archive); Info-ZIP Store (single ZIP and four native disks); Python ZIP with forced ZIP64 local header; and GNU TAR. These tests use files generated locally, not Telegram or a real playback session.
 PASS Android Kotlin source compilation against downloaded Media3 1.6.1, AndroidX, TDLib 0.1.4, XZ 1.10 and Android 15/API 35 Robolectric platform classes (generated BuildConfig and Media3 resource IDs represented by local compile-time stubs; vendored FFmpeg Java sources supplied for symbol resolution). Existing Android deprecation warnings only. This is a source/type check, not an AGP/NDK build, APK signing or Android runtime test.
 Pending: full GitHub Actions APK build, install/upgrade, phone/TV remote and touch, next episode countdown/cancellation/auto-advance/PiP, actual Telegram range latency, sustained memory/storage behavior, and seeks across real archive part boundaries on a 1 GB Fire TV. No compressed-media extraction implemented.
+
+
+0.1.24 — Matroska compressed subtitles
+PASS Java 17 compilation of the modified extractor, bounded inflater and factory against actual Media3 1.6.1 library classes and Android framework signatures.
+PASS synthetic EBML regression suite (tests/matroska/RelayMatroskaChecks.java):
+- Bounded inflater: exact 1 MiB, oversized output/input, corrupt/truncated/trailing data and recovery.
+- Factory order preserved for MP4, MKV and unnamed input.
+- Stock extractor reproduces ContentCompAlgo rejection; replacement emits identical inflated PGS bytes in SimpleBlock and BlockGroup and preserves other track samples.
+- Omitted compression algorithm (default zlib), plain PGS and existing header stripping.
+- Invalid and oversized subtitle samples skipped with subsequent audio/video/subtitle parsing unaffected (synthetic video samples exercised).
+- Xiph-laced BlockGroup offsets after discarded subtitle sample.
+- Compressed SRT duration/prefix and text payload.
+- Zlib-compressed video remains rejected.
+Executed on JVM with real Media3 parser classes and minimal host-only Android Build, Log and SparseArray shims. Synthetic frames are not decoded/rendered. Full Android Gradle/D8 build, Kotlin integration, real PGS rendering, actual Telegram streaming/seek, signed APK and low-memory device measurements remain unverified. Suggested device check: original compressed-PGS MKV, seek and toggle subtitles; then ordinary MP4 and uncompressed MKV on phone and Fire TV.

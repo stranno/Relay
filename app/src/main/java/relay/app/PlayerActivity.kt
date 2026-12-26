@@ -719,7 +719,7 @@ class PlayerActivity: Activity() {
         })
         val uri = Uri.Builder().scheme("relay").authority("stream").appendPath(actualName).build()
         val item = MediaItem.fromUri(uri)
-        p.setMediaSource(ProgressiveMediaSource.Factory(DataSource.Factory { VirtualDataSource(source, head, startup) }).createMediaSource(item),resume)
+        p.setMediaSource(ProgressiveMediaSource.Factory(DataSource.Factory { VirtualDataSource(source, head, startup) }, RelayExtractorsFactory()).createMediaSource(item),resume)
         p.playWhenReady = playWhenReady; d.markPrepare(); p.prepare(); updatePip(); handler.post(ticker)
     }
     private fun hideNextPanel() {

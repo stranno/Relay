@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.24 — Matroska compressed subtitles
+
+- Backport Media3 zlib subtitle support (AndroidX Media3 PR #3595) to the pinned 1.6.1 Matroska extractor. Supports compressed PGS and other already-supported subtitle codecs without remuxing or downloading the whole MKV.
+- Bound each compressed subtitle sample to 2 MiB input and 1 MiB output; allocate lazily, skip invalid or oversized samples, preserve header stripping and subtitle duration/lacing behavior. Do not enable zlib compression for video or audio.
+- Preserve the default extractor order, Media3 version, native audio fallback, TDLib range/cache strategy and playback UI. Add synthetic EBML regression checks; Android build and real-device validation pending.
+
 ## 0.1.23 — Next episode and stored archives (experimental)
 
 - Add a native next-episode prompt with Off / Manual / Automatic modes, configurable 5 / 15 / 30 second end window, Play now / Cancel and a bounded same-topic consecutive episode queue. Optional low-priority 512 KiB preloading avoids a second player or scan.
