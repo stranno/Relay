@@ -187,6 +187,7 @@ public class RelayMatroskaExtractor implements Extractor {
   private static final int ID_DOC_TYPE_READ_VERSION = 0x4285;
   private static final int ID_SEGMENT = 0x18538067;
   private static final int ID_SEGMENT_INFO = 0x1549A966;
+  private static final int ID_CHAPTERS = 0x1043A770;
   private static final int ID_SEEK_HEAD = 0x114D9B74;
   private static final int ID_SEEK = 0x4DBB;
   private static final int ID_SEEK_ID = 0x53AB;
@@ -425,6 +426,13 @@ public class RelayMatroskaExtractor implements Extractor {
   private final EbmlReader reader;
   private final VarintReader varintReader;
   private final SparseArray<Track> tracks;
+  private @Nullable java.util.function.Consumer<long[]> chapterListener;
+
+  /** Reports markers only when Chapters are encountered in the ordinary extractor read path. */
+  public void setChapterListener(@Nullable java.util.function.Consumer<long[]> listener) {
+    chapterListener = listener;
+  }
+
   private final boolean seekForCuesEnabled;
   private final boolean parseSubtitlesDuringExtraction;
   private final SubtitleParser.Factory subtitleParserFactory;
@@ -699,6 +707,7 @@ public class RelayMatroskaExtractor implements Extractor {
       case ID_CODEC_ID:
       case ID_LANGUAGE:
         return EbmlProcessor.ELEMENT_TYPE_STRING;
+      case ID_CHAPTERS:
       case ID_SEEK_ID:
       case ID_BLOCK_ADD_ID_EXTRA_DATA:
       case ID_CONTENT_COMPRESSION_SETTINGS:
@@ -1254,6 +1263,18 @@ public class RelayMatroskaExtractor implements Extractor {
   @CallSuper
   protected void binaryElement(int id, int contentSize, ExtractorInput input) throws IOException {
     switch (id) {
+      case ID_CHAPTERS:
+        if (contentSize < 0) {
+          throw ParserException.createForMalformedContainer("Invalid Chapters size", null);
+        }
+        if (chapterListener == null || contentSize > RelayMatroskaChapters.MAX_BYTES) {
+          input.skipFully(contentSize);
+        } else {
+          byte[] chapterData = new byte[contentSize];
+          input.readFully(chapterData, 0, contentSize);
+          chapterListener.accept(RelayMatroskaChapters.parse(chapterData));
+        }
+        break;
       case ID_SEEK_ID:
         Arrays.fill(seekEntryIdBytes.getData(), (byte) 0);
         input.readFully(seekEntryIdBytes.getData(), 4 - contentSize, contentSize);

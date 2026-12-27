@@ -19,6 +19,10 @@ public final class RelayExtractorsFactory implements ExtractorsFactory {
     private final DefaultExtractorsFactory delegate = new DefaultExtractorsFactory();
     private SubtitleParser.Factory subtitleParserFactory = new DefaultSubtitleParserFactory();
     private boolean transcodeSubtitles = true;
+    private final java.util.function.Consumer<long[]> chapters;
+
+    public RelayExtractorsFactory() { this(null); }
+    public RelayExtractorsFactory(java.util.function.Consumer<long[]> chapters) { this.chapters = chapters; }
 
     @Override public synchronized Extractor[] createExtractors() {
         return replaceMatroska(delegate.createExtractors());
@@ -52,8 +56,10 @@ public final class RelayExtractorsFactory implements ExtractorsFactory {
     private Extractor[] replaceMatroska(Extractor[] extractors) {
         for (int i = 0; i < extractors.length; i++) {
             if (extractors[i] instanceof MatroskaExtractor) {
-                extractors[i] = new RelayMatroskaExtractor(subtitleParserFactory,
+                RelayMatroskaExtractor extractor = new RelayMatroskaExtractor(subtitleParserFactory,
                         transcodeSubtitles ? 0 : RelayMatroskaExtractor.FLAG_EMIT_RAW_SUBTITLE_DATA);
+                extractor.setChapterListener(chapters);
+                extractors[i] = extractor;
             }
         }
         return extractors;

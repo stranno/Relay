@@ -22,3 +22,25 @@ caller identity: do not authorize sensitive apps if unwanted local launches
 would be a concern. No intent extras, nested intents, file paths, arbitrary
 components, shell commands, Telegram operations or network API are accepted.
 The handler finishes after the request and does not create a service.
+
+
+## Paired playback channel
+
+The optional playback channel accepts one bounded request per TLS connection on
+the TV's active private IPv4 Wi-Fi/Ethernet address, port 8794. Pairing is a
+short, explicitly opened window and uses visual comparison of a 64-bit prefix
+of the EC public-key SHA-256 fingerprint, followed by a six-digit PIN with
+five attempts. The watch verifies the complete fingerprint on subsequent
+connections and stores the random bearer credential in its encrypted local
+storage; Relay stores only its SHA-256 hash. No insecure or cleartext fallback.
+Do not pair if fingerprints differ. Anyone who obtains a valid bearer token
+can request playback state or the limited player actions from the local network
+until revoked. Revocation and re-pairing are available on TV.
+
+Commands are bounded and evaluated on the owning player thread, with current
+player-session binding for changes. No app launching through this endpoint,
+arbitrary intents, shell operations, content or Telegram account access. The
+listener stops with its owning activity/player; one watch pairing per Relay
+installation. An adjacent network peer can still attempt denial-of-service.
+These mechanisms have host logic tests, not an independent security audit or
+completed hardware validation.

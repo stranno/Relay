@@ -58,6 +58,30 @@ Telegram messages, account information or tokens. No new network listener,
 service or permission is introduced. Disable the option to revoke all remote
 third-party launches without deleting your selections.
 
+## Optional paired watch playback
+
+The separate **General settings → Watch playback** feature is unpaired/off by
+default. Pairing temporarily binds a TLS listener to the active private IPv4
+Wi-Fi or Ethernet address on port 8794 (two-minute window, five incorrect PIN
+attempts allowed). Compare the displayed fingerprint with the watch and enter
+the one-time PIN only if it matches. The watch pins the full SHA-256 server
+public-key fingerprint and receives a random 256-bit bearer credential over
+that TLS connection. The server's EC key remains in Android Keystore and only
+a hash of the bearer credential is stored locally. Revoke watch access to
+invalidate the credential; successful re-pairing replaces the prior watch.
+Neither certificate private keys nor bearer credentials are logged or sent to
+Telegram.
+
+While paired and the foreground/PiP player exists, Relay binds the same
+private-LAN TLS endpoint. An authenticated watch can read only playback state,
+elapsed position, duration, speed, seekability, and numeric chapter markers
+(no titles). It may explicitly play, pause, or seek to a known chapter in
+the same random player session. No media names, content, Telegram account data,
+chat identifiers, messages, network credentials or file paths are exposed.
+The listener closes when playback stops; no persistent service, polling or
+cloud is used. Pairing is separate from TV remote keys and the optional public
+launch link allowlist. It is device-local and not synchronized.
+
 ## Account control and terms
 
 To revoke Relay from another device, open the official Telegram client's Settings > Devices / Active Sessions, identify the Relay device and terminate that session. You can also use Relay's Logout. Uninstalling or clearing local data alone is not a substitute for server-side revocation. Telegram may change its API terms or limit access. Its terms include required support for official sponsored messages when accessing channels (section 3.3), which is not implemented in the current media-focused catalog; see the [release checklist](RELEASING.md). Relay does not claim Telegram approval. Report privacy and security concerns using [SECURITY.md](SECURITY.md).

@@ -161,8 +161,8 @@ class MainActivity : Activity() {
     private fun generalSettings() {
         if(Telegram.accountId == 0L) { status.text = "Waiting for account information"; return }
         AlertDialog.Builder(this).setTitle("General settings")
-            .setItems(arrayOf("Manage pinned chats", "Manage hidden chats", "Privacy and account security", "Remote app launches")) { _,index ->
-                when(index) { 0 -> manageChats(true); 1 -> manageChats(false); 2 -> privacyDialog(); 3 -> RemoteLaunch.showSettings(this) }
+            .setItems(arrayOf("Manage pinned chats", "Manage hidden chats", "Privacy and account security", "Remote app launches", "Watch playback")) { _,index ->
+                when(index) { 0 -> manageChats(true); 1 -> manageChats(false); 2 -> privacyDialog(); 3 -> RemoteLaunch.showSettings(this); 4 -> RelayPlayback.settings(this) }
             }.setPositiveButton("Close",null).show()
     }
     private fun manageChatsMenu() {
@@ -920,7 +920,7 @@ class MainActivity : Activity() {
             }.setNegativeButton("Close",null).show()
     }
     override fun onStart() { super.onStart(); foldObserver.start() }
-    override fun onStop() { foldObserver.stop(); super.onStop() }
+    override fun onStop() { RelayPlayback.closePairing(); foldObserver.stop(); super.onStop() }
     override fun onResume() {
         super.onResume(); if (exiting) return; active = true; Telegram.activityResumed()
         watchHistory(); refreshFileProgress(); HistorySync.request(this); startPinLookup()
@@ -970,5 +970,5 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode,resultCode,data)
         if (requestCode == 718) updater.permissionResult()
     }
-    override fun onDestroy() { foldObserver.stop(); stopPinLookup(); pinWorker.shutdownNow(); stopWatchingHistory(); Telegram.remove(authListener); worker.shutdownNow(); updater.close(); super.onDestroy() }
+    override fun onDestroy() { RelayPlayback.closePairing(); foldObserver.stop(); stopPinLookup(); pinWorker.shutdownNow(); stopWatchingHistory(); Telegram.remove(authListener); worker.shutdownNow(); updater.close(); super.onDestroy() }
 }

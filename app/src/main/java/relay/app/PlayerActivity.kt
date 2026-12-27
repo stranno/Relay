@@ -98,6 +98,7 @@ class VirtualDataSource(private val media: VirtualMedia, private val head: ReadH
 @OptIn(UnstableApi::class)
 class PlayerActivity: Activity() {
     private var player: ExoPlayer? = null
+    private var watchPlayback: RelayPlayback.Session? = null
     private var media: VirtualMedia? = null
     private var reader: TdRangeReader? = null
     private var map: PieceMap? = null
@@ -719,7 +720,10 @@ class PlayerActivity: Activity() {
         })
         val uri = Uri.Builder().scheme("relay").authority("stream").appendPath(actualName).build()
         val item = MediaItem.fromUri(uri)
-        p.setMediaSource(ProgressiveMediaSource.Factory(DataSource.Factory { VirtualDataSource(source, head, startup) }, RelayExtractorsFactory()).createMediaSource(item),resume)
+        val chapters = java.util.concurrent.atomic.AtomicReference(LongArray(0))
+        watchPlayback = RelayPlayback.start(this, p, chapters)
+        val extractors = if (watchPlayback != null) RelayExtractorsFactory { chapters.set(it) } else RelayExtractorsFactory()
+        p.setMediaSource(ProgressiveMediaSource.Factory(DataSource.Factory { VirtualDataSource(source, head, startup) }, extractors).createMediaSource(item),resume)
         p.playWhenReady = playWhenReady; d.markPrepare(); p.prepare(); updatePip(); handler.post(ticker)
     }
     private fun hideNextPanel() {
@@ -796,6 +800,7 @@ class PlayerActivity: Activity() {
         if(flush || now-lastUploadAt >= 120000) { lastUploadAt = now; HistorySync.request(this) }
     }
     private fun stopPlayback(markCompleted: Boolean = false) {
+        watchPlayback?.close(); watchPlayback = null
         started = false; archiveGeneration++; archiveReader?.cancel(); archiveWorker?.interrupt()
         hideNextPanel(); cancelPrefetch(); nextArmed = false
         gestures?.clear()

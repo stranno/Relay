@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.26 — Optional paired Watch playback
+
+- General settings → Watch playback: compare a 64-bit displayed fingerprint prefix and enter a six-digit, five-attempt PIN during a two-minute pairing window. The watch pins the full TLS public-key SHA-256 identity; Relay stores only the random credential hash. Re-pair replaces the previous watch; revoke removes the authorization.
+- A bounded, private Wi-Fi/Ethernet TLS listener on port 8794 runs only while pairing or while the paired player exists. Read elapsed position, duration, state, rate and seekability; explicit play, pause and known chapter seek are scoped to a random playback session. No account IDs, source IDs, media names, messages, file downloads, shell commands or arbitrary seeks are exposed. No new service, wake lock or permission.
+- Parse up to 128 KiB of Matroska Chapters encountered during normal reads, with up to 64 visible, enabled top-level chapter timestamps in a simple edition. No extra reads/seeks, chapter titles, ordered/nested/external chapters or MP4 chapter support; chapters elsewhere in an unread file may not be available. Existing playback and subtitle behavior remains unchanged when no watch is paired.
+- Host checks cover bounded wire, state estimates and synthetic EBML chapter markers. Android/TLS/device validation pending.
+
 ## 0.1.25 — Optional local remote app launch links
 
 - Add `relay://open` to open Relay normally. An independent, exported, short-lived activity handles only the exact open and launch link formats.
