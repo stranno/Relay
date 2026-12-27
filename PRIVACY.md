@@ -37,6 +37,27 @@ New playback records also store exact source identifiers locally (original chat 
 
 No video/audio bytes, Telegram login tokens, phone numbers, passwords or API credentials are included in these JSON documents. Relay does not add encryption to this JSON. Telegram cloud chats, including Saved Messages, are not end-to-end encrypted like Secret Chats. They are stored by Telegram under its cloud privacy policy. Other logged-in devices can access these documents. Sync stops after disabling it (an already-issued request may still complete); local history and previously uploaded documents remain. Delete those documents manually from Saved Messages if desired. Previously enabled sync remains enabled after upgrading; review or disable it in History. Logout revokes the active TDLib session but does not automatically erase existing Saved Messages documents or all account-scoped local history.
 
+## Optional remote app launches
+
+`relay://open` is a public Android deep link that opens Relay's normal front
+door without passing any parameters. In General settings → Remote app launches,
+you can separately authorize opening launcher activities from other installed
+apps through `relay://launch?id=<package>`. This feature is **off by default**;
+only the packages explicitly selected on that device may be launched. The list
+uses the Android launcher/Leanback package queries, not broad package visibility;
+the labels and identifiers stay on that device and are never transmitted to the
+watch, Telegram or another server. The setting is device-local, not tied to
+Telegram account identity, and persists until changed or app data is cleared.
+
+Any app on the same Android device can invoke these public URI handlers; the
+allowlist is action authorization, not caller authentication. The handler
+accepts only a valid package ID, requires the opt-in and allowlist for third-party
+launches, and opens an ordinary launcher entry point without forwarding,
+processing or disclosing any caller-supplied extras, file paths, URLs,
+Telegram messages, account information or tokens. No new network listener,
+service or permission is introduced. Disable the option to revoke all remote
+third-party launches without deleting your selections.
+
 ## Account control and terms
 
 To revoke Relay from another device, open the official Telegram client's Settings > Devices / Active Sessions, identify the Relay device and terminate that session. You can also use Relay's Logout. Uninstalling or clearing local data alone is not a substitute for server-side revocation. Telegram may change its API terms or limit access. Its terms include required support for official sponsored messages when accessing channels (section 3.3), which is not implemented in the current media-focused catalog; see the [release checklist](RELEASING.md). Relay does not claim Telegram approval. Report privacy and security concerns using [SECURITY.md](SECURITY.md).

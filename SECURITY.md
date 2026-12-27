@@ -9,3 +9,16 @@ Prefer [GitHub private vulnerability reporting](https://github.com/stranno/Relay
 Independent review is encouraged, particularly for TDLib initialization, local secret storage, updater verification, the native dependency supply chain and optional history writes. CodeQL and Dependabot configuration are included as automated assistance; they do not audit the prebuilt native AAR and are not a certification. The maintainer should enable GitHub private vulnerability reporting and Dependabot alerts in repository security settings and review results. See [PRIVACY.md](PRIVACY.md) for the application behavior and [RELEASING.md](RELEASING.md) for artifact integrity.
 
 If you suspect your account session is compromised, terminate Relay in the official Telegram client's Settings > Devices, and review other active sessions. Do not send session material to the maintainer.
+
+
+## Local remote link handler
+
+The exported `RemoteLinkActivity` accepts only `ACTION_VIEW` with
+`relay://open` or `relay://launch?id=<package>`. Opening Relay is equivalent
+to launching it normally. Launching another app requires the device-local
+opt-in and exact package allowlist; only an enabled launcher/Leanback activity
+in that package is used. This public Android URI is not an authenticated
+caller identity: do not authorize sensitive apps if unwanted local launches
+would be a concern. No intent extras, nested intents, file paths, arbitrary
+components, shell commands, Telegram operations or network API are accepted.
+The handler finishes after the request and does not create a service.

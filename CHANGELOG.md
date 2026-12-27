@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.25 — Optional local remote app launch links
+
+- Add `relay://open` to open Relay normally. An independent, exported, short-lived activity handles only the exact open and launch link formats.
+- General settings → Remote app launches allows explicit opt-in and a local per-app allowlist for `relay://launch?id=<package>`; prefer the Leanback launcher activity and fall back to the standard launcher activity.
+- No listener, background service, new permission, Telegram API operation, catalog transmission or intent extras forwarding. Other apps on the same Android device can invoke the public deep link, but only authorized launcher targets may be opened; disable the option anytime.
+- Add host-side strict URI / authorization tests. Android build and hardware validation pending.
+
 ## 0.1.24 — Matroska compressed subtitles
 
 - Backport Media3 zlib subtitle support (AndroidX Media3 PR #3595) to the pinned 1.6.1 Matroska extractor. Supports compressed PGS and other already-supported subtitle codecs without remuxing or downloading the whole MKV.

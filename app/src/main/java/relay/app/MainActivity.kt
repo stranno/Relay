@@ -161,8 +161,8 @@ class MainActivity : Activity() {
     private fun generalSettings() {
         if(Telegram.accountId == 0L) { status.text = "Waiting for account information"; return }
         AlertDialog.Builder(this).setTitle("General settings")
-            .setItems(arrayOf("Manage pinned chats", "Manage hidden chats", "Privacy and account security")) { _,index ->
-                when(index) { 0 -> manageChats(true); 1 -> manageChats(false); 2 -> privacyDialog() }
+            .setItems(arrayOf("Manage pinned chats", "Manage hidden chats", "Privacy and account security", "Remote app launches")) { _,index ->
+                when(index) { 0 -> manageChats(true); 1 -> manageChats(false); 2 -> privacyDialog(); 3 -> RemoteLaunch.showSettings(this) }
             }.setPositiveButton("Close",null).show()
     }
     private fun manageChatsMenu() {
