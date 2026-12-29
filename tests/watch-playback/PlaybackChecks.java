@@ -8,6 +8,27 @@ import java.util.Arrays;
 
 public final class PlaybackChecks {
     private static int checks;
+    private static void trackChecks() throws Exception {
+        String session = "0123456789ABCDEF", revision = "FEDCBA9876543210";
+        TrackWire.Row row = new TrackWire.Row("es-ES", "EAC3", 6, TrackWire.COMMENTARY, true);
+        var rows = java.util.Collections.nCopies(TrackWire.PAGE + 1, row);
+        String first = TrackWire.encode(session, TrackWire.Kind.AUDIO, revision, 0, rows);
+        check(first.length() <= PlaybackWire.MAX_LINE);
+        var page = TrackWire.parse(first, session, TrackWire.Kind.AUDIO, "-", 0);
+        check(page.rows().size() == TrackWire.PAGE && page.rows().get(0).equals(row));
+        String next = TrackWire.encode(session, TrackWire.Kind.AUDIO, revision, TrackWire.PAGE, rows);
+        check(TrackWire.parse(next, session, TrackWire.Kind.AUDIO, revision, TrackWire.PAGE).rows().size() == 1);
+        check(TrackWire.valid(TrackWire.Kind.TEXT, revision, 0, true));
+        check(!TrackWire.valid(TrackWire.Kind.AUDIO, revision, 0, true));
+        check(!TrackWire.valid(TrackWire.Kind.TEXT, "-", 1, true));
+        check(!TrackWire.valid(TrackWire.Kind.AUDIO, revision, TrackWire.LIMIT + 1, true));
+        for (String invalid : new String[]{first + " extra", first.replace(session, revision),
+                first.replace("es-ES", "a/b"), first.replace("AUDIO", "TEXT")}) {
+            try { TrackWire.parse(invalid, session, TrackWire.Kind.AUDIO, "-", 0); throw new AssertionError(); }
+            catch (IOException expected) { checks++; }
+        }
+    }
+
     private static void check(boolean value) {
         checks++;
         if (!value) throw new AssertionError("Check " + checks + " failed");
@@ -36,6 +57,7 @@ public final class PlaybackChecks {
     }
     private static byte[] edition(byte[]... content) { return el(0x45B9, concat(content)); }
     public static void main(String[] args) throws Exception {
+        trackChecks();
         String session = "0123456789ABCDEF";
         String token = PlaybackWire.randomHex(32);
         check(PlaybackWire.isToken(token));

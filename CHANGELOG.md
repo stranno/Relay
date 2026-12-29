@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.27 — Watch audio and subtitle selection
+
+- REmote Watch 0.1.17 can request supported audio or subtitle tracks on demand, change one track or turn subtitles off. Existing watch pairings, playback controls and app links are unchanged.
+- Reject stale selections after player, track list or selection changes. The watch receives bounded metadata only (up to 120 tracks per type).
+
 ## 0.1.26 — Optional paired Watch playback
 
 - General settings → Watch playback: compare a 64-bit displayed fingerprint prefix and enter a six-digit, five-attempt PIN during a two-minute pairing window. The watch pins the full TLS public-key SHA-256 identity; Relay stores only the random credential hash. Re-pair replaces the previous watch; revoke removes the authorization.

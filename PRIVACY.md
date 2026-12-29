@@ -74,8 +74,10 @@ Telegram.
 
 While paired and the foreground/PiP player exists, Relay binds the same
 private-LAN TLS endpoint. An authenticated watch can read only playback state,
-elapsed position, duration, speed, seekability, and numeric chapter markers
-(no titles). It may explicitly play, pause, or seek to a known chapter in
+elapsed position, duration, speed, seekability, numeric chapter markers, and on request, supported audio and subtitle metadata
+(language, format, channel count, role flags and selection). Track titles and
+subtitle content are excluded. The watch can select a supported track, disable
+subtitles, play, pause, or seek to a known chapter in
 the same random player session. No media names, content, Telegram account data,
 chat identifiers, messages, network credentials or file paths are exposed.
 The listener closes when playback stops; no persistent service, polling or

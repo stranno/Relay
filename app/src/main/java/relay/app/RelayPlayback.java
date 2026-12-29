@@ -175,6 +175,7 @@ public final class RelayPlayback {
         private final AtomicReference<long[]> chapters;
         private final String pin;
         private final String playbackId = PlaybackWire.randomHex(8);
+        private final WatchTracks tracks = new WatchTracks();
         private final long expires = SystemClock.elapsedRealtime() + PAIR_MS;
         private volatile boolean closed;
         private volatile SSLServerSocket server;
@@ -302,6 +303,10 @@ public final class RelayPlayback {
             String verb = request[1];
             if ("STATE".equals(verb) && request.length == 3) return snapshot().encode();
             if (request.length < 4 || !playbackId.equals(request[3])) return PlaybackWire.error("STALE");
+            if ("TRACKS".equals(verb) || "SELECT".equals(verb)) {
+                String response = tracks.handle(player, request);
+                return response == null ? snapshot().encode() : response;
+            }
             if (("PLAY".equals(verb) || "PAUSE".equals(verb)) && request.length == 4 &&
                     player.isCommandAvailable(Player.COMMAND_PLAY_PAUSE)) {
                 if ("PLAY".equals(verb)) player.play(); else player.pause();

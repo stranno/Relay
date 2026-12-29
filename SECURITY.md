@@ -38,7 +38,9 @@ can request playback state or the limited player actions from the local network
 until revoked. Revocation and re-pairing are available on TV.
 
 Commands are bounded and evaluated on the owning player thread, with current
-player-session binding for changes. No app launching through this endpoint,
+player-session binding for changes. Track menus also require the same kind,
+revision and current supported Media3 groups and selection. Only text tracks
+can be disabled. The track list is paged in batches of 24. No app launching through this endpoint,
 arbitrary intents, shell operations, content or Telegram account access. The
 listener stops with its owning activity/player; one watch pairing per Relay
 installation. An adjacent network peer can still attempt denial-of-service.
