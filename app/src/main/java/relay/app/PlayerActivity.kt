@@ -124,6 +124,17 @@ class PlayerActivity: Activity() {
     private var nextPanelTouch = false
     private lateinit var view: PlayerView
     private lateinit var playbackLayout: FrameLayout
+    private var trackDefaults: TrackDefaults? = null
+
+    private fun attachTrackMenu(controls: PlayerControlView) {
+        controls.setVrButtonListener { trackDefaults?.show() }
+        controls.setShowVrButton(true)
+        controls.findViewById<android.widget.ImageButton>(androidx.media3.ui.R.id.exo_vr)?.apply {
+            setImageResource(android.R.drawable.ic_menu_preferences)
+            contentDescription = getString(R.string.tracks_title)
+        }
+    }
+
     private var nativeControls: View? = null
     private var fold: RelayFold? = null
     private var foldSplit: FoldSplit? = null
@@ -274,6 +285,7 @@ class PlayerActivity: Activity() {
             setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING); isFocusable = true
         }
         nativeControls = view.findViewById<View>(androidx.media3.ui.R.id.exo_controller)
+        (nativeControls as? PlayerControlView)?.let { attachTrackMenu(it) }
         nativeControls?.let { controllerPadding = intArrayOf(it.paddingLeft,it.paddingTop,it.paddingRight,it.paddingBottom) }
         layout.addView(view,FrameLayout.LayoutParams(-1,-1))
         stats = TextView(this).apply { setTextColor(Color.rgb(131,217,155)); setBackgroundColor(0xB0101418.toInt()); textSize = 11f; typeface = android.graphics.Typeface.MONOSPACE; setPadding(12,12,12,12); visibility = if(debug) android.view.View.VISIBLE else android.view.View.GONE; isClickable = false; isFocusable = false }
@@ -397,6 +409,7 @@ class PlayerActivity: Activity() {
         val controls = PlayerControlView(this).apply {
             setShowTimeoutMs(0); setShowSubtitleButton(true)
         }
+        attachTrackMenu(controls)
         tabletopControls = controls
         panel.addView(controls,LinearLayout.LayoutParams(-1,0,1f))
         playbackLayout.addView(panel,FrameLayout.LayoutParams(-1,-1))
@@ -689,6 +702,8 @@ class PlayerActivity: Activity() {
             else DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
         val p = ExoPlayer.Builder(this,renderers).setLoadControl(buffers).build(); player = p; view.player = p
         if(tabletop) tabletopControls?.let { it.player = p; it.show() }
+        trackDefaults = TrackDefaults(this,p,playbackAccount,intent.getStringExtra("trackScope") ?: intent.getStringExtra("scope").orEmpty(),
+            stableKey,name,actualName).also { p.addListener(it) }
         val head = ReadHead()
         val d = PlaybackDiagnostics(this, m, head, r, preferFfmpeg, startup); diagnostics = d; d.visible = debug && !isInPictureInPictureMode
         p.addAnalyticsListener(d); p.addListener(d)
@@ -802,6 +817,7 @@ class PlayerActivity: Activity() {
         if(flush || now-lastUploadAt >= 120000) { lastUploadAt = now; HistorySync.request(this) }
     }
     private fun stopPlayback(markCompleted: Boolean = false) {
+        trackDefaults = null
         watchPlayback?.close(); watchPlayback = null
         started = false; archiveGeneration++; archiveReader?.cancel(); archiveWorker?.interrupt()
         hideNextPanel(); cancelPrefetch(); nextArmed = false

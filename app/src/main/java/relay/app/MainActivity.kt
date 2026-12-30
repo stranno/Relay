@@ -636,8 +636,8 @@ class MainActivity : Activity() {
     }
     private fun playbackOverlays() {
         if (!PlayerActivity.supportsGestures(this)) {
-            AlertDialog.Builder(this).setTitle("Playback settings").setItems(arrayOf("Overlays, audio and cache","Next episode")) { _,index ->
-                if(index == 0) playbackOptions() else episodeSettings()
+            AlertDialog.Builder(this).setTitle("Playback settings").setItems(arrayOf("Overlays, audio and cache","Next episode",getString(R.string.tracks_global))) { _,index ->
+                when(index) { 0 -> playbackOptions(); 1 -> episodeSettings(); else -> TrackDefaults.settings(this) }
             }.setNegativeButton("Close",null).show()
             return
         }
@@ -647,7 +647,7 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle("Playback settings")
             .setItems(arrayOf("Screen mode: ${mode.label}",
                 "Seek controls: ${if(doubleTap) "Double-tap seek" else "Native player buttons"}",
-                "Overlays, audio, gestures and cache","Next episode")) { _,index ->
+                "Overlays, audio, gestures and cache","Next episode",getString(R.string.tracks_global))) { _,index ->
                 when(index) {
                     0 -> {
                         val modes = PlaybackScreenMode.available()
@@ -664,6 +664,7 @@ class MainActivity : Activity() {
                         }.setNegativeButton("Cancel",null).show()
                     2 -> playbackOptions()
                     3 -> episodeSettings()
+                    4 -> TrackDefaults.settings(this)
                 }
             }.setPositiveButton("Close",null).show()
     }
@@ -812,6 +813,7 @@ class MainActivity : Activity() {
                 topic == null || !currentEntry.files.all { it.scope == "${chat?.id}:${topic?.id}" }) emptyList()
                 else Episodes.queue(currentEntry,entries)
             val intent = PlaybackLaunch.intent(this,e,fromStart,queue)
+            if(currentEntry !== e) intent.putExtra("trackScope",currentEntry.files.first().scope)
             val current = token
             val launch = ++playLaunchSerial
             if(HistorySync.enabled(this)) status.text = "Checking shared progress…"

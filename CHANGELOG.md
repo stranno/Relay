@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.30 — Playback defaults
+
+- Add local audio and subtitle defaults by file, series and forum topic. Support explicit subtitle deactivation and configurable global language tags.
+
 ## 0.1.29 — Regional languages
 
 - Preserve Matroska LanguageBCP47 tags. Use conservative Spanish track name hints for generic tags and watch menus.

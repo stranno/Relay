@@ -228,3 +228,11 @@ Recommended first physical tests: single small self-owned MP4; binary split of t
 - FFmpeg 6.1.7 audio-only build (GPLv3+ configuration) and the official Media3 1.6.1 FFmpeg audio extension (Apache 2.0): see [third-party notices](licenses/NOTICE.md).
 
 Relay’s own source is licensed under the [GNU General Public License, version 3 only (GPL-3.0-only)](LICENSE). Third-party components retain their own licenses; see [third-party notices](licenses/NOTICE.md) and the [release guide](RELEASING.md).
+
+### Audio and subtitle defaults
+
+Use **Playback settings → Playback defaults** to choose language tags and a subtitle mode. For **When audio differs**, set a subtitle language. The comparison uses the base language. In the player, open the preferences icon to select tracks and save audio, subtitles or both. **Off** disables forced subtitles too. Reset a scope to inherit the next applicable rule. Changes to saved defaults take effect on the next player start.
+
+File settings take precedence over a recognized series in the same chat and topic, then the topic and global settings. Series matching uses the normalized title before the episode number across seasons. Use topic defaults for unnamed episodes. Direct History playback can restore a topic after the file has been opened from the catalog on this device. Rules and track descriptors are private to the local account and are not uploaded to Telegram.
+
+Regional Matroska tags take precedence over Spanish name hints. Generic Spanish can match either preference. Explicit Spain and Latin America tags do not substitute for each other. Missing audio falls back to Media3. Missing requested subtitles stay off. The selector checks supported tracks, roles, label, channels and codec before using the previous ordinal as a tie breaker. Identical unlabelled tracks may require manual selection.

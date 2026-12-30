@@ -1,0 +1,22 @@
+<resources>
+    <string name="tracks_title">Audio and subtitles</string>
+    <string name="tracks_audio">Audio</string>
+    <string name="tracks_text">Subtitles</string>
+    <string name="tracks_off">Off (including forced)</string>
+    <string name="tracks_series">This series</string>
+    <string name="tracks_topic">This topic</string>
+    <string name="tracks_file">This file</string>
+    <string name="tracks_save">Save current choices</string>
+    <string name="tracks_reset">Reset defaults</string>
+    <string name="tracks_both">Audio and subtitles</string>
+    <string name="tracks_auto">Automatic</string>
+    <string name="tracks_saved">Saved for future playback</string>
+    <string name="tracks_forced">Forced only</string>
+    <string name="tracks_full">Full</string>
+    <string name="tracks_diff">When audio differs</string>
+    <string name="tracks_none">No supported tracks available</string>
+    <string name="tracks_mode">Subtitle mode</string>
+    <string name="tracks_global">Playback defaults</string>
+    <string name="tracks_language">Language tag (e.g. es-ES, es-419, ja)</string>
+    <string name="tracks_custom">Other language…</string>
+</resources>
