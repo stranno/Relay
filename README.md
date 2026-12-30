@@ -256,3 +256,5 @@ In **History → Sync settings**, enable progress sync, source sharing and then 
 **Previous episode** and **Next episode** appear in the track menu for consecutive, unambiguous episodes loaded in the same forum topic and season with Next episode enabled. Manual navigation preserves progress. Remote episode navigation and saving series defaults require confirmation on the TV.
 
 **General settings → Interface language** defaults to English. Spanish is a partial preview covering the browser menus, playback defaults and common remote controls. System default follows device preferences with English fallback. This setting is independent of audio and subtitle languages.
+
+**Playback defaults → Audio delay / Subtitle delay** sets experimental device-specific sample timestamp offsets, effective on the next player start. Positive delays move a track later. Set both to zero to restore the original extractor path. Audio ranges from −2 to +2 seconds and subtitles from −5 to +5 seconds. Cues near the start or end may be clipped. Decoder, embedded cue timing and HDMI behavior can vary.

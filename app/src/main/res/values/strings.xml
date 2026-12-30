@@ -80,4 +80,7 @@
   <string name="remote_failure">Request failed. Check pairing, network and TV playback.</string>
   <string name="send">Send</string>
   <string name="sent">Request sent. Confirm on the TV.</string>
+  <string name="audio_delay">Audio delay</string>
+  <string name="subtitle_delay">Subtitle delay</string>
+  <string name="timing_note">Experimental · applies on next open</string>
 </resources>

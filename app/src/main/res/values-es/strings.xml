@@ -80,4 +80,7 @@
   <string name="remote_failure">Error de conexión. Comprueba el vínculo, la red y la reproducción en el televisor.</string>
   <string name="send">Enviar</string>
   <string name="sent">Solicitud enviada. Confirma en el televisor.</string>
+  <string name="audio_delay">Retardo de audio</string>
+  <string name="subtitle_delay">Retardo de subtítulos</string>
+  <string name="timing_note">Experimental · se aplica al volver a abrir</string>
 </resources>

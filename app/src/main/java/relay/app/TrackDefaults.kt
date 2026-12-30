@@ -183,11 +183,26 @@ internal class TrackDefaults(
             val modes = listOf("auto","off","forced","full","diff")
             val labels = listOf(R.string.tracks_auto,R.string.tracks_off,R.string.tracks_forced,R.string.tracks_full,R.string.tracks_diff).map { host.getString(it) }
             val mode = modes.indexOf(prefs.getString("mode","auto")).coerceAtLeast(0)
+            val timing = host.getSharedPreferences("playback",0)
+            val offsets = listOf("audioDelay","textDelay")
             val rows = listOf(R.string.tracks_audio,R.string.tracks_text).mapIndexed { i,id ->
                 host.getString(id) + " · " + prefs.getString("lang/${types[i]}",labels.first())
-            } + (host.getString(R.string.tracks_mode) + " · " + labels[mode])
+            } + (host.getString(R.string.tracks_mode) + " · " + labels[mode]) +
+                listOf(R.string.audio_delay,R.string.subtitle_delay).mapIndexed { i,id ->
+                    host.getString(id) + " · " + timing.getInt(offsets[i],0) + " ms"
+                }
             AlertDialog.Builder(host).setTitle(R.string.tracks_global).setItems(rows.toTypedArray()) { _,i ->
-                if(i == 2) {
+                if(i >= 3) {
+                    val key = offsets[i-3]
+                    val bound = if(i == 3) 2000 else 5000
+                    val values = (-bound..bound step (if(i == 3) 50 else 100)).toList()
+                    AlertDialog.Builder(host).setTitle(R.string.timing_note)
+                        .setSingleChoiceItems(values.map { "$it ms" }.toTypedArray(),values.indexOf(timing.getInt(key,0))) { dialog,j ->
+                            timing.edit().putInt(key,values[j]).apply()
+                            dialog.dismiss()
+                            settings(host)
+                        }.show()
+                } else if(i == 2) {
                     AlertDialog.Builder(host).setTitle(R.string.tracks_mode).setItems(labels.toTypedArray()) { _,j ->
                         LibrarySync.update(prefs,mapOf("mode" to modes[j]))
                         settings(host)

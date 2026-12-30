@@ -2,7 +2,13 @@
 package relay.app;
 
 import android.net.Uri;
+import androidx.media3.common.C;
 import androidx.media3.common.util.UnstableApi;
+import androidx.media3.extractor.ExtractorOutput;
+import androidx.media3.extractor.ForwardingExtractor;
+import androidx.media3.extractor.ForwardingExtractorOutput;
+import androidx.media3.extractor.ForwardingTrackOutput;
+import androidx.media3.extractor.TrackOutput;
 import androidx.media3.extractor.DefaultExtractorsFactory;
 import androidx.media3.extractor.Extractor;
 import androidx.media3.extractor.ExtractorsFactory;
@@ -21,8 +27,44 @@ public final class RelayExtractorsFactory implements ExtractorsFactory {
     private boolean transcodeSubtitles = true;
     private final java.util.function.Consumer<long[]> chapters;
 
+    private final int audioMs, textMs;
+
     public RelayExtractorsFactory() { this(null); }
-    public RelayExtractorsFactory(java.util.function.Consumer<long[]> chapters) { this.chapters = chapters; }
+    public RelayExtractorsFactory(java.util.function.Consumer<long[]> chapters) { this(chapters, 0, 0); }
+    public RelayExtractorsFactory(java.util.function.Consumer<long[]> chapters, int audioMs, int textMs) {
+        this.chapters = chapters;
+        this.audioMs = audioMs;
+        this.textMs = textMs;
+    }
+
+    /** Immutable for a playback session, including after seeks. Leave encoded samples intact. */
+    public static Extractor withTiming(Extractor source, int audioMs, int textMs) {
+        if (audioMs == 0 && textMs == 0) return source;
+        if (audioMs < -2000 || audioMs > 2000 || textMs < -5000 || textMs > 5000)
+            throw new IllegalArgumentException("Invalid playback offset");
+        return new ForwardingExtractor(source) {
+            @Override public void init(ExtractorOutput output) {
+                super.init(new ForwardingExtractorOutput(output) {
+                    @Override public TrackOutput track(int id, int type) {
+                        TrackOutput sink = super.track(id, type);
+                        long shift = 1000L * (type == C.TRACK_TYPE_AUDIO ? audioMs :
+                                type == C.TRACK_TYPE_TEXT ? textMs : 0);
+                        if (shift == 0) return sink;
+                        return new ForwardingTrackOutput(sink) {
+                            @Override public void sampleMetadata(long timeUs, int flags, int size,
+                                    int offset, CryptoData crypto) {
+                                if (timeUs != C.TIME_UNSET && timeUs != C.TIME_END_OF_SOURCE) {
+                                    try { timeUs = Math.addExact(timeUs, shift); }
+                                    catch (ArithmeticException ignored) { /* retain original timestamp */ }
+                                }
+                                super.sampleMetadata(timeUs, flags, size, offset, crypto);
+                            }
+                        };
+                    }
+                });
+            }
+        };
+    }
 
     @Override public synchronized Extractor[] createExtractors() {
         return replaceMatroska(delegate.createExtractors());
@@ -61,6 +103,7 @@ public final class RelayExtractorsFactory implements ExtractorsFactory {
                 extractor.setChapterListener(chapters);
                 extractors[i] = extractor;
             }
+            extractors[i] = withTiming(extractors[i], audioMs, textMs);
         }
         return extractors;
     }

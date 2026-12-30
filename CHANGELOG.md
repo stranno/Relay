@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2 — Playback timing and history
+
+- Offer opt-in device audio and subtitle timing offsets applied at the next player start.
+
 ## 0.2.1 — Play on TV preview
 
 - Keep English by default. Offer a partial Spanish interface and system locale selection.

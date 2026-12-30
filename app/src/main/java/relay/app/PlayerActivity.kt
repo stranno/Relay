@@ -760,7 +760,10 @@ class PlayerActivity: Activity() {
                     }.show()
             }
         }
-        val extractors = if (watchPlayback != null) RelayExtractorsFactory { chapters.set(it) } else RelayExtractorsFactory()
+        val listener = if(watchPlayback == null) null else java.util.function.Consumer<LongArray> { chapters.set(it) }
+        val extractors = RelayExtractorsFactory(listener,
+            playbackPrefs.getInt("audioDelay",0).coerceIn(-2000,2000),
+            playbackPrefs.getInt("textDelay",0).coerceIn(-5000,5000))
         p.setMediaSource(ProgressiveMediaSource.Factory(DataSource.Factory { VirtualDataSource(source, head, startup) }, extractors).createMediaSource(item),resume)
         p.playWhenReady = playWhenReady; d.markPrepare(); p.prepare(); updatePip(); handler.post(ticker)
     }

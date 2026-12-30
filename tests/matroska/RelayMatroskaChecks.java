@@ -114,7 +114,7 @@ public final class RelayMatroskaChecks {
         byte[] video = elem(0xAE,u(0xD7,1),u(0x73C5,1),u(0x83,1),str(0x86,"V_VP8"),
                 elem(0xE0,u(0xB0,16),u(0xBA,16)));
         byte[] sub = elem(0xAE,languages,u(0xD7,2),u(0x73C5,2),
-                u(0x83,codec.equals("V_VP8") ? 1 : 17),str(0x86,codec),encoding,
+                u(0x83,codec.equals("V_VP8") ? 1 : codec.startsWith("A_") ? 2 : 17),str(0x86,codec),encoding,
                 codec.equals("V_VP8") ? elem(0xE0,u(0xB0,16),u(0xBA,16)) : new byte[0]);
         return concat(
                 elem(0x1A45DFA3,u(0x4286,1),u(0x42F7,1),u(0x42F2,4),u(0x42F3,8),
@@ -126,6 +126,7 @@ public final class RelayMatroskaChecks {
 
     private static class Sink implements TrackOutput {
         Format format;
+        long lastTime;
         ByteArrayOutputStream all = new ByteArrayOutputStream();
         List<byte[]> samples = new ArrayList<>();
         @Override public void format(Format f) { format=f; }
@@ -142,6 +143,7 @@ public final class RelayMatroskaChecks {
             all.write(bytes,0,length);
         }
         @Override public void sampleMetadata(long time,int flags,int size,int offset,CryptoData crypto) {
+            lastTime = time;
             byte[] b=all.toByteArray();
             check(size>=0 && offset>=0 && size+offset<=b.length,"sample metadata bounds");
             samples.add(Arrays.copyOfRange(b,b.length-offset-size,b.length-offset));
@@ -176,6 +178,23 @@ public final class RelayMatroskaChecks {
 
     public static void main(String[] args) throws Exception {
         boundedInflater();
+        for (int delay : new int[]{-300,0,500}) {
+            byte[] media = mkv("S_TEXT/UTF8",-1,new byte[]{65},new byte[]{66});
+            Extractor raw = relay();
+            Extractor timed = RelayExtractorsFactory.withTiming(raw,100,delay);
+            var sinks = parse(timed,media);
+            check(sinks.get(1).lastTime == 10000L,"unchanged video time");
+            check(sinks.get(2).lastTime == 10000L + delay*1000L,"shifted text time");
+        }
+        byte[] mp3 = {1,2,3};
+        for (int delay : new int[]{-100,0,200}) {
+            var sinks = parse(RelayExtractorsFactory.withTiming(relay(),delay,500),
+                    mkv("A_MPEG/L3",-1,mp3,mp3));
+            check(sinks.get(2).lastTime == 10000L + delay*1000L,"shifted audio time");
+            check(Arrays.equals(mp3,sinks.get(2).samples.get(0)),"encoded bytes unchanged");
+            check(sinks.get(1).lastTime == 10000L,"unchanged video time");
+        }
+        System.out.println("PASS audio and subtitle offsets preserve video timestamps and audio bytes");
         for (String tag : new String[]{"es-ES", "es-419", "pt-BR", "bad_tag"}) {
             byte[] legacy = str(0x22B59C,"spa"), modern = str(0x22B59D,tag);
             for (byte[] fields : new byte[][]{concat(legacy,modern),concat(modern,legacy)}) {
