@@ -83,4 +83,6 @@
   <string name="audio_delay">Audio delay</string>
   <string name="subtitle_delay">Subtitle delay</string>
   <string name="timing_note">Experimental · applies on next open</string>
+  <string name="saved_defaults">Saved track defaults</string>
+  <string name="no_defaults">No saved defaults</string>
 </resources>

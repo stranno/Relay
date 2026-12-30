@@ -2,6 +2,7 @@
 
 ## 0.2.2 — Playback timing and history
 
+- Resolve live forum topics during History and TV playback and manage saved defaults from settings.
 - Keep recent progress in an account-specific journal. Compact it off the player thread and exercise history and library merges in CI.
 - Offer opt-in device audio and subtitle timing offsets applied at the next player start.
 

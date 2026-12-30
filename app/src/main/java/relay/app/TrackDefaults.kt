@@ -28,8 +28,7 @@ internal class TrackDefaults(
     private data class Option(val group: Tracks.Group, val index: Int, val track: Track, val title: String)
 
     init {
-        val original = if(scope.endsWith(":history")) key?.let { prefs.getString("origin/$it",null) }
-            else scope.also { if(key != null) prefs.edit().putString("origin/$key",it).apply() }
+        val original = scope.takeIf { it.matches(Regex("-?[0-9]+:[0-9]+")) }
         if(key != null) scopes[R.string.tracks_file] = "file/$key"
         if(original != null) {
             val series = listOf(name,innerName).firstNotNullOfOrNull {
@@ -190,9 +189,30 @@ internal class TrackDefaults(
             } + (host.getString(R.string.tracks_mode) + " · " + labels[mode]) +
                 listOf(R.string.audio_delay,R.string.subtitle_delay).mapIndexed { i,id ->
                     host.getString(id) + " · " + timing.getInt(offsets[i],0) + " ms"
-                }
+                } + host.getString(R.string.saved_defaults)
             AlertDialog.Builder(host).setTitle(R.string.tracks_global).setItems(rows.toTypedArray()) { _,i ->
-                if(i >= 3) {
+                if(i == 5) {
+                    val keys = prefs.all.keys.filter {
+                        it.startsWith("series/") || it.startsWith("topic/") || it.startsWith("file/")
+                    }.sorted()
+                    if(keys.isEmpty()) Toast.makeText(host,R.string.no_defaults,Toast.LENGTH_SHORT).show()
+                    else {
+                        val titles = keys.map { key ->
+                            val scope = key.substringBeforeLast('/')
+                            val kind = if(key.endsWith("/1")) R.string.tracks_audio else R.string.tracks_text
+                            val raw = prefs.getString(key,null)
+                            val language = if(raw == "off") host.getString(R.string.tracks_off)
+                                else runCatching { JSONArray(raw).getString(0) }.getOrDefault("—")
+                            "$scope · ${host.getString(kind)} · $language"
+                        }
+                        AlertDialog.Builder(host).setTitle(R.string.saved_defaults).setItems(titles.toTypedArray()) { _,j ->
+                            AlertDialog.Builder(host).setTitle(R.string.tracks_reset).setMessage(titles[j])
+                                .setNegativeButton(android.R.string.cancel,null).setPositiveButton(android.R.string.ok) { _,_ ->
+                                    LibrarySync.update(prefs,mapOf(keys[j] to null))
+                                }.show()
+                        }.show()
+                    }
+                } else if(i >= 3) {
                     val key = offsets[i-3]
                     val bound = if(i == 3) 2000 else 5000
                     val values = (-bound..bound step (if(i == 3) 50 else 100)).toList()

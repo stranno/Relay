@@ -83,4 +83,6 @@
   <string name="audio_delay">Retardo de audio</string>
   <string name="subtitle_delay">Retardo de subtítulos</string>
   <string name="timing_note">Experimental · se aplica al volver a abrir</string>
+  <string name="saved_defaults">Preferencias de pistas guardadas</string>
+  <string name="no_defaults">No hay preferencias guardadas</string>
 </resources>

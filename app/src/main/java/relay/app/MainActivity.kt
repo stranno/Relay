@@ -795,7 +795,7 @@ class MainActivity : Activity() {
                     val page = Telegram.history(c.id,t,cursor); val fresh = page.filter { cursor == 0L || it.id < cursor }
                     if(fresh.isEmpty()) end = true else {
                         for(m in fresh) {
-                            val topicScope = if(t != null) t.id.toString() else runCatching { m.javaClass.getField("messageThreadId").get(m).toString() }.getOrDefault("0")
+                            val topicScope = t?.id ?: Telegram.forumTopic(m)
                             Telegram.file(m,"${c.id}:$topicScope")?.let { out.add(it) }
                         }; cursor = fresh.minOf { it.id }
                     }
@@ -873,7 +873,7 @@ class MainActivity : Activity() {
                 check(Telegram.accountId == account && Telegram.isReady()) { "Account changed" }
                 val m = Telegram.call(TdApi.GetMessage(source.chatId,id)) as TdApi.Message
                 check(m.chatId == source.chatId && m.id == id) { "Message identity changed" }
-                Telegram.file(m,"${source.chatId}:history") ?: error("Original media is no longer available")
+                Telegram.file(m,"${source.chatId}:${Telegram.forumTopic(m)}") ?: error("Original media is no longer available")
             }
             source.resolve(record.key,files) ?: error("Original media or multipart layout changed")
         }) { e ->

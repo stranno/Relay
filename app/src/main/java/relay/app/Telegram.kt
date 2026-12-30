@@ -260,6 +260,9 @@ object Telegram {
         val query = if (topic == null) TdApi.GetChatHistory(chat, from, 0, 100, false) else topicHistory(chat, topic, from)
         return (call(query) as TdApi.Messages).messages
     }
+    fun forumTopic(message: TdApi.Message): Long =
+        (message.topicId as? TdApi.MessageTopicForum)?.forumTopicId?.toLong() ?: 0L
+
     fun file(message: TdApi.Message, scope: String): RemoteFile? {
         val content = message.content
         val (file, name) = when (content) {
