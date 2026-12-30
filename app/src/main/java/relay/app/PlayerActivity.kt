@@ -703,7 +703,12 @@ class PlayerActivity: Activity() {
         val p = ExoPlayer.Builder(this,renderers).setLoadControl(buffers).build(); player = p; view.player = p
         if(tabletop) tabletopControls?.let { it.player = p; it.show() }
         trackDefaults = TrackDefaults(this,p,playbackAccount,intent.getStringExtra("trackScope") ?: intent.getStringExtra("scope").orEmpty(),
-            stableKey,name,actualName).also { p.addListener(it) }
+            stableKey,name,actualName,buildMap {
+                if(PlaybackLaunch.first(PlaybackLaunch.previous(intent)) != null)
+                    put("Previous episode") { switchEpisode(true,false) }
+                if(PlaybackLaunch.first(nextQueue) != null)
+                    put("Next episode") { switchEpisode(false,false) }
+            }).also { p.addListener(it) }
         val head = ReadHead()
         val d = PlaybackDiagnostics(this, m, head, r, preferFfmpeg, startup); diagnostics = d; d.visible = debug && !isInPictureInPictureMode
         p.addAnalyticsListener(d); p.addListener(d)
@@ -736,7 +741,21 @@ class PlayerActivity: Activity() {
         val uri = Uri.Builder().scheme("relay").authority("stream").appendPath(actualName).build()
         val item = MediaItem.fromUri(uri)
         val chapters = java.util.concurrent.atomic.AtomicReference(LongArray(0))
-        watchPlayback = RelayPlayback.start(this, p, chapters)
+        watchPlayback = RelayPlayback.start(this, p, chapters) { verb ->
+            if(player === p && foreground && !leaving && !isInPictureInPictureMode && hasWindowFocus()) {
+                val title = when(verb) {
+                    "SAVE" -> "Save current audio and subtitles for this series?"
+                    "NEXT" -> "Play the next episode?"
+                    else -> "Play the previous episode?"
+                }
+                android.app.AlertDialog.Builder(this).setTitle(title).setNegativeButton("Cancel",null)
+                    .setPositiveButton("Confirm") { _,_ ->
+                        if(player === p && foreground && playbackAccount == Telegram.accountId) {
+                            if(verb == "SAVE") trackDefaults?.saveSeries() else switchEpisode(verb == "PREVIOUS",false)
+                        }
+                    }.show()
+            }
+        }
         val extractors = if (watchPlayback != null) RelayExtractorsFactory { chapters.set(it) } else RelayExtractorsFactory()
         p.setMediaSource(ProgressiveMediaSource.Factory(DataSource.Factory { VirtualDataSource(source, head, startup) }, extractors).createMediaSource(item),resume)
         p.playWhenReady = playWhenReady; d.markPrepare(); p.prepare(); updatePip(); handler.post(ticker)
@@ -792,14 +811,21 @@ class PlayerActivity: Activity() {
         if(p.isPlaying && !ended) prefetchNext(p) else cancelPrefetch()
     }
     private fun advanceEpisode() {
-        if(leaving || advancing || nextCancelled || !foreground || isInPictureInPictureMode ||
+        if(!nextCancelled) switchEpisode(false,true)
+    }
+    private fun switchEpisode(backwards: Boolean, completed: Boolean) {
+        if(leaving || advancing || !foreground || isInPictureInPictureMode ||
             !Telegram.isReady() || Telegram.accountId != playbackAccount) return
         if(player == null) return
-        val launch = PlaybackLaunch.advance(this,nextQueue) ?: return
+        val launch = PlaybackLaunch.move(this,intent,backwards)
+        if(launch == null) {
+            android.widget.Toast.makeText(this,"Episode unavailable",android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
         advancing = true; leaving = true
         // Explicit play now from the end prompt counts as completing this episode.
         // The release checkpoint records completion rather than a partial position.
-        stopPlayback(markCompleted=true)
+        stopPlayback(markCompleted=completed)
         startActivity(launch); finish()
     }
     private fun checkpoint(p: ExoPlayer, flush: Boolean, markCompleted: Boolean = false) {

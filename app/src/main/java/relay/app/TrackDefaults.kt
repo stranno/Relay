@@ -17,7 +17,8 @@ import java.util.Locale
 /** Preferences stay on the device. Only explicit saves affect future episodes. */
 internal class TrackDefaults(
     private val host: Activity, private val player: Player, private val account: Long,
-    scope: String, key: String?, name: String, innerName: String
+    scope: String, key: String?, name: String, innerName: String,
+    private val extras: Map<String,() -> Unit>
 ) : Player.Listener {
     private val prefs = host.getSharedPreferences("tracks-$account",0)
     private val scopes = linkedMapOf<Int,String>()
@@ -119,7 +120,7 @@ internal class TrackDefaults(
     fun show() {
         val actions = listOf(R.string.tracks_audio,R.string.tracks_text,R.string.tracks_save,
             R.string.tracks_reset,R.string.tracks_global)
-        menu(R.string.tracks_title,actions.map { host.getString(it) }) { action ->
+        menu(R.string.tracks_title,actions.map { host.getString(it) } + extras.keys) { action ->
             when(action) {
                 0,1 -> {
                     val type = if(action == 0) audio else text
@@ -141,12 +142,17 @@ internal class TrackDefaults(
                         save(scope,which,action == 3)
                     }
                 }
-                else -> settings(host)
+                4 -> settings(host)
+                else -> extras.values.elementAt(action-actions.size).invoke()
             }
         }
     }
 
     private fun unavailable() = Toast.makeText(host,R.string.tracks_none,Toast.LENGTH_SHORT).show()
+
+    fun saveSeries() {
+        scopes[R.string.tracks_series]?.let { save(it,2,false) } ?: unavailable()
+    }
 
     private fun save(scope: String, which: Int, reset: Boolean) {
         val edit = prefs.edit()

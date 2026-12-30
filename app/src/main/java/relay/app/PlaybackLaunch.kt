@@ -10,6 +10,7 @@ import relay.core.historyKey
 /** A bounded snapshot of consecutive episodes, carried only inside the private player activity.
  * No global library scan or TDLib request is required to build the queue. */
 internal object PlaybackLaunch {
+    private const val PREVIOUS = "previousEpisodes"
     const val QUEUE = "episodeQueue"
     private fun data(entry: MediaEntry,fromStart: Boolean): Bundle {
         val scope = entry.files.first().scope
@@ -27,8 +28,9 @@ internal object PlaybackLaunch {
             }
         }
     }
-    fun intent(context: Context,entry: MediaEntry,fromStart: Boolean,queue: List<MediaEntry>): Intent =
+    fun intent(context: Context,entry: MediaEntry,fromStart: Boolean,queue: List<MediaEntry>,previous: List<MediaEntry>): Intent =
         make(context,data(entry,fromStart),ArrayList(queue.take(24).map { data(it,false) }))
+            .putParcelableArrayListExtra(PREVIOUS,ArrayList(previous.take(24).map { data(it,false) }))
 
     private fun make(context: Context,bundle: Bundle,queue: ArrayList<Bundle>): Intent =
         Intent(context,PlayerActivity::class.java).putExtras(bundle).putParcelableArrayListExtra(QUEUE,queue)
@@ -42,6 +44,23 @@ internal object PlaybackLaunch {
         ids != null && sizes != null && ids.size in 1..64 && ids.size == sizes.size &&
             ids.all { id -> id > 0 } && sizes.all { size -> size > 0 } && !it.getString("name").isNullOrEmpty()
     }
-    fun advance(context: Context,queue: ArrayList<Bundle>): Intent? =
-        first(queue)?.let { make(context,it,ArrayList(queue.drop(1))) }
+    @Suppress("DEPRECATION")
+    fun previous(intent: Intent) = ArrayList(intent.getParcelableArrayListExtra<Bundle>(PREVIOUS).orEmpty())
+
+    fun move(context: Context, intent: Intent, backwards: Boolean): Intent? {
+        val past = previous(intent)
+        val future = queue(intent)
+        val target = if(backwards) past else future
+        val episode = first(target) ?: return null
+        val current = Bundle(intent.extras ?: return null).apply {
+            remove(QUEUE)
+            remove(PREVIOUS)
+            putBoolean("fromStart",false)
+        }
+        val opposite = if(backwards) future else past
+        if(first(listOf(current)) != null) opposite.add(0,current)
+        if(opposite.size > 24) opposite.removeAt(24)
+        target.removeAt(0)
+        return make(context,episode,future).putParcelableArrayListExtra(PREVIOUS,past)
+    }
 }

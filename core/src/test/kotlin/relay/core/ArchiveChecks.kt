@@ -182,6 +182,8 @@ fun archiveChecks(test:(String,()->Unit)->Unit) {
         fun e(id:Int,name:String,scope:String="-1:7")=MediaEntry(name,listOf(RemoteFile(id,name,100,scope)))
         val a=e(1,"Show.S01E02.mp4");val b=e(2,"Show S01E03.mkv");val c=e(3,"Show 1x04.mp4")
         check(Episodes.queue(a,listOf(a,c,b,e(4,"Show S01E05.mp4","-1:8"),e(5,"Other S01E05.mp4")))==listOf(b,c))
+        check(Episodes.queue(c,listOf(a,b,c),backwards=true) == listOf(b,a))
+        check(Episodes.queue(c,listOf(a,c),backwards=true).isEmpty())
         check(Episodes.queue(a,listOf(c)).isEmpty())
         check(Episodes.queue(a,listOf(b,e(6,"Show S01E03.mp4"))).isEmpty())
         check(Episodes.queue(a,listOf(b,c),maxParts=1)==listOf(b))

@@ -151,10 +151,11 @@ public final class RelayPlayback {
     }
 
     /** Called after player creation. Disabled unless paired; never launches an Android service. */
-    public static Session start(Context context, Player player, AtomicReference<long[]> chapters) {
+    public static Session start(Context context, Player player, AtomicReference<long[]> chapters, java.util.function.Consumer<String> confirm) {
         if (!paired(context)) return null;
         closePairing();
         Session session = new Session(context, null, player, chapters);
+        session.confirm = confirm;
         session.start();
         return session;
     }
@@ -224,7 +225,7 @@ public final class RelayPlayback {
         private volatile SSLServerSocket server;
         private volatile SSLSocket client;
         private int attempts = 5;
-        private java.util.function.Consumer<String> ready, finished, receive;
+        private java.util.function.Consumer<String> ready, finished, receive, confirm;
         private final Runnable expire = () -> {
             close();
             if (finished != null) finished.accept("Window expired. Close and try again.");
@@ -365,7 +366,11 @@ public final class RelayPlayback {
                 return response == null ? snapshot().encode() : response;
             }
             if ("CAPS".equals(verb) && request.length == 4)
-                return "RWP1 CAPS " + playbackId + " SEEK SPEED";
+                return "RWP1 CAPS " + playbackId + " SEEK SPEED NEXT PREVIOUS SAVE";
+            if (request.length == 4 && ("NEXT".equals(verb) || "PREVIOUS".equals(verb) || "SAVE".equals(verb))) {
+                confirm.accept(verb);
+                return snapshot().encode();
+            }
             if ("SEEK".equals(verb) && request.length == 5) {
                 PlaybackWire.Snapshot current = snapshot();
                 try {

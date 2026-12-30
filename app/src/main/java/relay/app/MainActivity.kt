@@ -830,10 +830,11 @@ class MainActivity : Activity() {
             val settings = getSharedPreferences("playback",Context.MODE_PRIVATE)
             // History can use the current topic snapshot only when the exact media is known there.
             val currentEntry = key?.let { loadedEntry(it) } ?: e
-            val queue = if(NextEpisodeMode.from(settings.getString("nextEpisodeMode",null)) == NextEpisodeMode.OFF ||
-                topic == null || !currentEntry.files.all { it.scope == "${chat?.id}:${topic?.id}" }) emptyList()
-                else Episodes.queue(currentEntry,entries)
-            val intent = PlaybackLaunch.intent(this,e,fromStart,queue)
+            val single = NextEpisodeMode.from(settings.getString("nextEpisodeMode",null)) == NextEpisodeMode.OFF ||
+                topic == null || !currentEntry.files.all { it.scope == "${chat?.id}:${topic?.id}" }
+            val queue = if(single) emptyList() else Episodes.queue(currentEntry,entries)
+            val previous = if(single) emptyList() else Episodes.queue(currentEntry,entries,backwards=true)
+            val intent = PlaybackLaunch.intent(this,e,fromStart,queue,previous)
             if(currentEntry !== e) intent.putExtra("trackScope",currentEntry.files.first().scope)
             val current = token
             val launch = ++playLaunchSerial

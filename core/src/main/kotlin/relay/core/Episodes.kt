@@ -25,7 +25,7 @@ object Episodes {
         return EpisodeNumber(prefix(base,b.range.first),null,ep)
     }
     /** Only an unambiguous consecutive episode in the exact same topic/series. Never cross a gap or season. */
-    fun queue(current: MediaEntry, catalog: Collection<MediaEntry>, maxEpisodes: Int = 24,maxParts: Int = 256): List<MediaEntry> {
+    fun queue(current: MediaEntry, catalog: Collection<MediaEntry>, maxEpisodes: Int = 24,maxParts: Int = 256, backwards: Boolean = false): List<MediaEntry> {
         val scope = current.files.firstOrNull()?.scope ?: return emptyList()
         if(scope.substringAfter(':',"").isEmpty() || scope.endsWith(":history")) return emptyList()
         val start = identify(current.name) ?: return emptyList()
@@ -38,7 +38,7 @@ object Episodes {
         val result = mutableListOf<MediaEntry>()
         var parts = 0
         for(i in 1..maxEpisodes.coerceIn(0,24)) {
-            val next = matches[start.episode+i]?.singleOrNull() ?: break
+            val next = matches[if(backwards) start.episode-i else start.episode+i]?.singleOrNull() ?: break
             if(next.files.size > 64 || parts+next.files.size > maxParts) break
             if(next.files.any { f -> current.files.any { it.id == f.id } ||
                     result.any { prior -> prior.files.any { it.id == f.id } } }) break

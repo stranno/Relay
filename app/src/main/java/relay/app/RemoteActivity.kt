@@ -238,6 +238,15 @@ class RemoteActivity : Activity() {
                 command("RWP1 SPEED $token ${s.session} ${rates[i]}")
             }.show()
         }
+        for((verb,label) in listOf("PREVIOUS" to "Previous episode","NEXT" to "Next episode","SAVE" to "Save series defaults")) {
+            button(label) {
+                val s = current ?: return@button
+                if(verb in caps) {
+                    command("RWP1 $verb $token ${s.session}")
+                    Toast.makeText(this,"Confirm on the TV",Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
         button("Refresh") { refresh() }
         button("Disconnect") { devices() }
         refresh()
