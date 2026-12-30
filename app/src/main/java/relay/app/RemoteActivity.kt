@@ -38,6 +38,10 @@ class RemoteActivity : Activity() {
     private var session = ""
     private val poll = Runnable { refresh() }
 
+    override fun attachBaseContext(base: android.content.Context) {
+        super.attachBaseContext(InterfaceLanguage.wrap(base))
+    }
+
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         panel = LinearLayout(this).apply {
@@ -71,18 +75,18 @@ class RemoteActivity : Activity() {
                 if(locator != null) {
                     AlertDialog.Builder(this).setTitle("Play on $host?")
                         .setMessage("Open Receive from phone on the TV first. Send chat ID, message IDs and sizes to this paired TV?")
-                        .setNegativeButton("Cancel",null).setPositiveButton("Send") { _,_ ->
+                        .setNegativeButton(getString(R.string.cancel),null).setPositiveButton(getString(R.string.send)) { _,_ ->
                             runTask({
                                 val credential = SessionSecrets.remoteToken(this,pin)
                                 check(exchange(host,pin,"RWP1 HANDOFF $credential $locator").second == "RWP1 RECEIVED")
                             }) {
                                 intent.removeExtra("handoff")
-                                status.text = "Request sent. Confirm on the TV."
+                                status.text = getString(R.string.sent)
                             }
                         }.show()
                     return@button
                 }
-                AlertDialog.Builder(this).setTitle(host).setItems(arrayOf("Connect","Forget TV")) { _,i ->
+                AlertDialog.Builder(this).setTitle(host).setItems(arrayOf(getString(R.string.connect),getString(R.string.forget_tv))) { _,i ->
                     if(i == 0) runTask({
                         SessionSecrets.remoteToken(this,pin)
                     }) { connect(host,pin,it) }
@@ -94,19 +98,19 @@ class RemoteActivity : Activity() {
                 }.show()
             }
         }
-        button("Pair a TV") { pair() }
+        button(getString(R.string.pair_tv)) { pair() }
     }
 
     private fun pair() {
         val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         fun field(label: String) = EditText(this).apply { hint = label; isSingleLine = true; form.addView(this) }
-        val host = field("TV IPv4 address")
+        val host = field(getString(R.string.tv_address))
         val key = field("16 fingerprint digits (A–F, 0–9)")
-        val code = field("Six-digit PIN").apply {
+        val code = field(getString(R.string.pin_label)).apply {
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
         }
-        AlertDialog.Builder(this).setTitle("Enter the details displayed on the TV").setView(form)
-            .setPositiveButton("Pair") { _,_ ->
+        AlertDialog.Builder(this).setTitle(getString(R.string.tv_prompt)).setView(form)
+            .setPositiveButton(getString(R.string.pair)) { _,_ ->
                 val address = host.text.toString().trim()
                 val prefix = key.text.toString().uppercase(Locale.ROOT).replace(Regex("[\\s-]"),"")
                 val secret = code.text.toString()
@@ -119,8 +123,8 @@ class RemoteActivity : Activity() {
                     val edit = store.edit()
                     store.all.filterValues { it == full }.keys.forEach { edit.remove(it) }
                     check(edit.putString(address,full).commit())
-                }) { devices(); status.text = "Paired. Start playback on the TV, then connect." }
-            }.setNegativeButton("Cancel",null).show()
+                }) { devices(); status.text = getString(R.string.pair_done) }
+            }.setNegativeButton(getString(R.string.cancel),null).show()
     }
 
     private fun exchange(host: String, expected: String, request: String): Pair<String,String> {
@@ -164,7 +168,7 @@ class RemoteActivity : Activity() {
                 if(isDestroyed || isFinishing || !visible) return@post
                 result.onSuccess(done).onFailure {
                     current = null
-                    status.text = "Request failed. Check pairing, network and TV playback."
+                    status.text = getString(R.string.remote_failure)
                 }
                 if(token.isNotEmpty() && current != null) main.postDelayed(poll,2500)
             }
@@ -189,7 +193,7 @@ class RemoteActivity : Activity() {
     private fun render(s: Wire.Snapshot) {
         current = s
         status.text = "$ip · ${s.state}\n${time(s.positionMs)} / ${time(s.durationMs)} · ${s.speedMilli/1000f}×"
-        play.text = if(s.playWhenReady) "Pause" else "Play"
+        play.text = if(s.playWhenReady) getString(R.string.pause) else getString(R.string.play)
         seek.isEnabled = "SEEK" in caps && s.seekable && s.durationMs > 0
         if(!dragging && s.durationMs > 0) seek.progress = (s.positionMs*10000/s.durationMs).toInt()
     }
@@ -203,7 +207,7 @@ class RemoteActivity : Activity() {
         token = secret
         panel.removeAllViews()
         panel.addView(status)
-        status.text = "Connecting…"
+        status.text = getString(R.string.connecting)
         seek = SeekBar(this).apply {
             max = 10000
             isEnabled = false
@@ -218,37 +222,37 @@ class RemoteActivity : Activity() {
             })
             panel.addView(this)
         }
-        play = button("Play") { current?.let { command(Wire.command(if(it.playWhenReady) "PAUSE" else "PLAY",token,it.session,0)) } }
+        play = button(getString(R.string.play)) { current?.let { command(Wire.command(if(it.playWhenReady) "PAUSE" else "PLAY",token,it.session,0)) } }
         for(delta in listOf(-10,10)) button(if(delta < 0) "−10 s" else "+10 s") { current?.let { jump(it,it.positionMs + delta*1000) } }
-        button("Chapters") {
+        button(getString(R.string.chapters)) {
             val s = current ?: return@button
             val times = s.chapters()
-            AlertDialog.Builder(this).setTitle("Chapters").setItems(times.map(::time).toTypedArray()) { _,i ->
+            AlertDialog.Builder(this).setTitle(getString(R.string.chapters)).setItems(times.map(::time).toTypedArray()) { _,i ->
                 command(Wire.command("CHAPTER",token,s.session,times[i]))
             }.show()
         }
         for(kind in TrackWire.Kind.values()) button(if(kind == TrackWire.Kind.TEXT) "Subtitles" else "Audio") {
             current?.let { tracks(it,kind) }
         }
-        button("Playback speed") {
+        button(getString(R.string.speed)) {
             val s = current ?: return@button
             if("SPEED" !in caps) return@button
             val rates = listOf(500,750,1000,1250,1500,1750,2000)
-            AlertDialog.Builder(this).setTitle("Playback speed").setItems(rates.map { "${it/1000f}×" }.toTypedArray()) { _,i ->
+            AlertDialog.Builder(this).setTitle(getString(R.string.speed)).setItems(rates.map { "${it/1000f}×" }.toTypedArray()) { _,i ->
                 command("RWP1 SPEED $token ${s.session} ${rates[i]}")
             }.show()
         }
-        for((verb,label) in listOf("PREVIOUS" to "Previous episode","NEXT" to "Next episode","SAVE" to "Save series defaults")) {
+        for((verb,label) in listOf("PREVIOUS" to getString(R.string.previous),"NEXT" to getString(R.string.next),"SAVE" to getString(R.string.save_series))) {
             button(label) {
                 val s = current ?: return@button
                 if(verb in caps) {
                     command("RWP1 $verb $token ${s.session}")
-                    Toast.makeText(this,"Confirm on the TV",Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this,getString(R.string.confirm_tv),Toast.LENGTH_SHORT).show()
                 }
             }
         }
-        button("Refresh") { refresh() }
-        button("Disconnect") { devices() }
+        button(getString(R.string.refresh)) { refresh() }
+        button(getString(R.string.disconnect)) { devices() }
         refresh()
     }
 
@@ -270,7 +274,7 @@ class RemoteActivity : Activity() {
                 (if(r.selected()) "✓ " else "") + "${i+1} · ${r.language()} · ${r.codec()} $flags"
             }.toMutableList()
             if(kind == TrackWire.Kind.TEXT) labels.add("Off")
-            AlertDialog.Builder(this).setTitle("Tracks").setItems(labels.toTypedArray()) { _,i ->
+            AlertDialog.Builder(this).setTitle(getString(R.string.tracks)).setItems(labels.toTypedArray()) { _,i ->
                 command(TrackWire.request(token,s.session,kind,revision,if(i == rows.size) 0 else i+1,true))
             }.show()
         }

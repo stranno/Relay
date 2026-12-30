@@ -160,20 +160,21 @@ class MainActivity : Activity() {
     }
     private fun generalSettings() {
         if(Telegram.accountId == 0L) { status.text = "Waiting for account information"; return }
-        AlertDialog.Builder(this).setTitle("General settings")
-            .setItems(arrayOf("Manage pinned chats", "Manage hidden chats", "Privacy and account security", "Remote app launches", "Remote devices", "Last playback statistics")) { _,index ->
+        AlertDialog.Builder(this).setTitle(getString(R.string.general))
+            .setItems(arrayOf(getString(R.string.manage_pinned), getString(R.string.manage_hidden), getString(R.string.account_security), getString(R.string.remote_apps), getString(R.string.devices), getString(R.string.session_stats),getString(R.string.interface_language))) { _,index ->
                 when(index) { 0 -> manageChats(true); 1 -> manageChats(false); 2 -> privacyDialog(); 3 -> RemoteLaunch.showSettings(this); 4 -> RelayPlayback.settings(this)
-                    5 -> AlertDialog.Builder(this).setTitle("Last playback statistics")
-                        .setMessage(PlaybackDiagnostics.lastSummary ?: "No playback in this session")
-                        .setPositiveButton("Close",null).show()
+                    6 -> InterfaceLanguage.choose(this)
+                    5 -> AlertDialog.Builder(this).setTitle(getString(R.string.session_stats))
+                        .setMessage(PlaybackDiagnostics.lastSummary ?: getString(R.string.no_stats))
+                        .setPositiveButton(getString(R.string.close),null).show()
                 }
-            }.setPositiveButton("Close",null).show()
+            }.setPositiveButton(getString(R.string.close),null).show()
     }
     private fun manageChatsMenu() {
         if(Telegram.accountId == 0L) { status.text = "Waiting for account information"; return }
-        AlertDialog.Builder(this).setTitle("Manage chats")
+        AlertDialog.Builder(this).setTitle(getString(R.string.manage_chats))
             .setItems(arrayOf("Pin / unpin chats", "Hide / restore chats")) { _,index -> manageChats(index == 0) }
-            .setPositiveButton("Close",null).show()
+            .setPositiveButton(getString(R.string.close),null).show()
     }
     private fun manageChats(pin: Boolean) {
         val account = Telegram.accountId
@@ -189,7 +190,7 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle(if(pin) "Pin chats to top" else "Hide chats (uncheck to restore)")
             .setMultiChoiceItems(labels.toTypedArray(), BooleanArray(ids.size) { ids[it] in selected }) { _, index, checked ->
                 if(checked) selected.add(ids[index]) else selected.remove(ids[index])
-            }.setNegativeButton("Cancel",null).setPositiveButton("Save") { _,_ ->
+            }.setNegativeButton(getString(R.string.cancel),null).setPositiveButton("Save") { _,_ ->
                 if(Telegram.accountId == account) {
                     val latest = chatPreferences(account)
                     val updated = if(pin) latest.withPins(selected) else latest.withHidden(selected)
@@ -283,6 +284,10 @@ class MainActivity : Activity() {
     private fun button(label: String, run: () -> Unit) = Button(this).apply {
         text = label; isAllCaps = false; typeface = Typeface.MONOSPACE; setTextColor(green); minHeight = dp(48); setPadding(dp(10),0,dp(10),0); background = focusBg(); setOnClickListener { run() }
     }
+    override fun attachBaseContext(base: android.content.Context) {
+        super.attachBaseContext(InterfaceLanguage.wrap(base))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState); makeShell()
         phonePreferred = prefs.getBoolean("phonePreferred", false)
@@ -295,10 +300,10 @@ class MainActivity : Activity() {
             .onFailure { AlertDialog.Builder(this).setTitle("Open on another device").setMessage(url).setPositiveButton("OK",null).show() }
     }
     private fun privacyDialog() {
-        AlertDialog.Builder(this).setTitle("Privacy and account security").setMessage(privacyNotice)
+        AlertDialog.Builder(this).setTitle(getString(R.string.account_security)).setMessage(privacyNotice)
             .setNeutralButton("Privacy policy") { _,_ -> openInformation("https://github.com/stranno/Relay/blob/main/PRIVACY.md") }
             .setNegativeButton("API terms") { _,_ -> openInformation("https://core.telegram.org/api/terms") }
-            .setPositiveButton("Close",null).show()
+            .setPositiveButton(getString(R.string.close),null).show()
     }
     private fun showPrivacyNotice() {
         screen = "auth"; clear("RELAY / before login","Review before connecting to Telegram")
@@ -393,7 +398,7 @@ class MainActivity : Activity() {
         body.addView(text("Create your API credentials at my.telegram.org. Use your own API ID and hash.",16f,muted))
         val id = EditText(this).apply { hint = "API ID"; inputType = InputType.TYPE_CLASS_NUMBER; importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO }
         val hash = EditText(this).apply { hint = "API hash"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD; importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO }
-        body.addView(id); body.addView(hash); body.addView(button("Connect") {
+        body.addView(id); body.addView(hash); body.addView(button(getString(R.string.connect)) {
             val number = id.text.toString().toIntOrNull(); val value = hash.text.toString().trim()
             if (number == null || number <= 0 || !value.matches(Regex("[0-9a-fA-F]{32}"))) status.text = "Invalid API credentials" else start(number,value,remember = true)
         })
@@ -407,7 +412,7 @@ class MainActivity : Activity() {
                 imeOptions = imeOptions or android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             }
         }
-        val dialog = AlertDialog.Builder(this).setTitle(label).setView(edit).setNegativeButton("Cancel",null)
+        val dialog = AlertDialog.Builder(this).setTitle(label).setView(edit).setNegativeButton(getString(R.string.cancel),null)
             .setPositiveButton("OK") { _,_ -> run(if(secret) edit.text.toString() else edit.text.toString().trim()) }.create()
         if (authentication) dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         dialog.show()
@@ -450,7 +455,7 @@ class MainActivity : Activity() {
         body.addView(image,LinearLayout.LayoutParams(-1,0,1f))
         body.addView(button("Use phone number instead") {
             AlertDialog.Builder(this).setMessage("Cancel this pending QR login and restart with a phone number? Do not scan the QR after confirming.")
-                .setNegativeButton("Cancel",null).setPositiveButton("Continue") { _,_ ->
+                .setNegativeButton(getString(R.string.cancel),null).setPositiveButton("Continue") { _,_ ->
                     if (Telegram.auth is TdApi.AuthorizationStateWaitOtherDeviceConfirmation) {
                         preferPhone(true); switchToPhone = true; status.text = "Cancelling pending QR login…"
                         body.removeAllViews()
@@ -484,7 +489,7 @@ class MainActivity : Activity() {
         when (state) {
             is TdApi.AuthorizationStateClosed -> {
                 if (switchToPhone || Telegram.closedForExit) { switchToPhone = false; connectSavedOrBuiltIn(); return }
-                body.addView(button("Reconnect") { connectSavedOrBuiltIn() })
+                body.addView(button(getString(R.string.reconnect)) { connectSavedOrBuiltIn() })
                 body.addView(button("Change credentials") { credentials() })
             }
             is TdApi.AuthorizationStateWaitPhoneNumber -> {
@@ -653,18 +658,18 @@ class MainActivity : Activity() {
     }
     private fun playbackOverlays() {
         if (!PlayerActivity.supportsGestures(this)) {
-            AlertDialog.Builder(this).setTitle("Playback settings").setItems(arrayOf("Overlays, audio and cache","Next episode",getString(R.string.tracks_global))) { _,index ->
+            AlertDialog.Builder(this).setTitle(getString(R.string.playback_settings)).setItems(arrayOf("Overlays, audio and cache",getString(R.string.next),getString(R.string.tracks_global))) { _,index ->
                 when(index) { 0 -> playbackOptions(); 1 -> episodeSettings(); else -> TrackDefaults.settings(this) }
-            }.setNegativeButton("Close",null).show()
+            }.setNegativeButton(getString(R.string.close),null).show()
             return
         }
         val settings = getSharedPreferences("playback",Context.MODE_PRIVATE)
         val mode = PlaybackScreenMode.from(settings.getString("screenMode",null))
         val doubleTap = settings.getBoolean("doubleTapSeek",false)
-        AlertDialog.Builder(this).setTitle("Playback settings")
+        AlertDialog.Builder(this).setTitle(getString(R.string.playback_settings))
             .setItems(arrayOf("Screen mode: ${mode.label}",
                 "Seek controls: ${if(doubleTap) "Double-tap seek" else "Native player buttons"}",
-                "Overlays, audio, gestures and cache","Next episode",getString(R.string.tracks_global))) { _,index ->
+                "Overlays, audio, gestures and cache",getString(R.string.next),getString(R.string.tracks_global))) { _,index ->
                 when(index) {
                     0 -> {
                         val modes = PlaybackScreenMode.available()
@@ -672,41 +677,41 @@ class MainActivity : Activity() {
                             .setSingleChoiceItems(modes.map { it.label }.toTypedArray(),modes.indexOf(mode)) { dialog,choice ->
                                 settings.edit().putString("screenMode",modes[choice].key).apply()
                                 dialog.dismiss(); playbackOverlays()
-                            }.setNegativeButton("Cancel",null).show()
+                            }.setNegativeButton(getString(R.string.cancel),null).show()
                     }
                     1 -> AlertDialog.Builder(this).setTitle("Seek controls")
                         .setSingleChoiceItems(arrayOf("Native player buttons","Double-tap seek"),if(doubleTap) 1 else 0) { dialog,choice ->
                             settings.edit().putBoolean("doubleTapSeek",choice == 1).apply()
                             dialog.dismiss(); playbackOverlays()
-                        }.setNegativeButton("Cancel",null).show()
+                        }.setNegativeButton(getString(R.string.cancel),null).show()
                     2 -> playbackOptions()
                     3 -> episodeSettings()
                     4 -> TrackDefaults.settings(this)
                 }
-            }.setPositiveButton("Close",null).show()
+            }.setPositiveButton(getString(R.string.close),null).show()
     }
     private fun episodeSettings() {
         val settings = getSharedPreferences("playback",Context.MODE_PRIVATE)
         val mode = NextEpisodeMode.from(settings.getString("nextEpisodeMode",null))
         val seconds = nextEpisodeSeconds(settings.getInt("nextEpisodeSeconds",15))
         val preload = settings.getBoolean("nextEpisodePrefetch",true)
-        AlertDialog.Builder(this).setTitle("Next episode").setItems(arrayOf(
+        AlertDialog.Builder(this).setTitle(getString(R.string.next)).setItems(arrayOf(
             "Mode: ${mode.label}","Show before ending: $seconds seconds","Preload next episode: ${if(preload) "On" else "Off"}"
         )) { _,index ->
             when(index) {
                 0 -> AlertDialog.Builder(this).setTitle("Next episode mode").setSingleChoiceItems(
                     NextEpisodeMode.entries.map { it.label }.toTypedArray(),mode.ordinal) { d,i ->
                     settings.edit().putString("nextEpisodeMode",NextEpisodeMode.entries[i].key).apply(); d.dismiss(); episodeSettings()
-                }.setNegativeButton("Cancel",null).show()
+                }.setNegativeButton(getString(R.string.cancel),null).show()
                 1 -> {
                     val values = listOf(5,15,30)
                     AlertDialog.Builder(this).setTitle("Show before ending").setSingleChoiceItems(values.map { "$it seconds" }.toTypedArray(),values.indexOf(seconds)) { d,i ->
                         settings.edit().putInt("nextEpisodeSeconds",values[i]).apply(); d.dismiss(); episodeSettings()
-                    }.setNegativeButton("Cancel",null).show()
+                    }.setNegativeButton(getString(R.string.cancel),null).show()
                 }
                 2 -> { settings.edit().putBoolean("nextEpisodePrefetch",!preload).apply(); episodeSettings() }
             }
-        }.setNegativeButton("Close",null).show()
+        }.setNegativeButton(getString(R.string.close),null).show()
     }
     private fun playbackOptions() {
         val settings = getSharedPreferences("playback",Context.MODE_PRIVATE)
@@ -723,17 +728,17 @@ class MainActivity : Activity() {
         val keys = options.map { it.first }.toTypedArray()
         val labels = options.map { it.second }.toTypedArray()
         val checked = BooleanArray(keys.size) { settings.getBoolean(keys[it], keys[it] in setOf("autoPip","touchGestures","limitCache","tabletop")) }
-        AlertDialog.Builder(this).setTitle(if(PlayerActivity.supportsGestures(this)) "Overlays, audio, gestures and cache" else "Playback settings")
+        AlertDialog.Builder(this).setTitle(if(PlayerActivity.supportsGestures(this)) "Overlays, audio, gestures and cache" else getString(R.string.playback_settings))
             .setMultiChoiceItems(labels, checked) { _, index, enabled ->
                 settings.edit().putBoolean(keys[index], enabled).apply()
             }
-            .setPositiveButton("Close",null).show()
+            .setPositiveButton(getString(R.string.close),null).show()
     }
     private fun cleanMediaCache() {
         if (busy || PlayerActivity.hasActivePlayback()) { status.text = "Close playback before cleaning the cache"; return }
-        AlertDialog.Builder(this).setTitle("Clean media cache")
+        AlertDialog.Builder(this).setTitle(getString(R.string.clear_cache))
             .setMessage("Remove eligible local cached media outside Saved Messages? Telegram messages, login and playback history are not deleted. Media will be downloaded again when needed.")
-            .setNegativeButton("Cancel",null).setPositiveButton("Clean") { _,_ ->
+            .setNegativeButton(getString(R.string.cancel),null).setPositiveButton("Clean") { _,_ ->
                 if (busy || PlayerActivity.hasActivePlayback()) return@setPositiveButton
                 busy = true; status.text = "[TDLib] Cleaning media cache…"
                 MediaCache.clean { message -> runOnUiThread {
@@ -744,13 +749,13 @@ class MainActivity : Activity() {
     private fun showChats(refresh: Boolean = false) {
         if(refresh) { stopPinLookup(); attemptedPinned.clear() }
         screen = "chats"; displayedChats = visibleChats(); clear("RELAY / chats", catalogStatus(displayedChats.size))
-        action("Refresh") { showChats(true) }; action("More chats") { chatLimit += 100; showChats(true) }
+        action(getString(R.string.refresh)) { showChats(true) }; action(getString(R.string.more_chats)) { chatLimit += 100; showChats(true) }
         if(PlayerActivity.supportsGestures(this)) action("Relay Remote") { startActivity(android.content.Intent(this,RemoteActivity::class.java)) }
-        action("Receive from phone") { receiveMedia() }
-        action("Favorites") { favoritesMenu() }
-        action("Continue watching") { historyMenu(true) }; action("History") { historyMenu() }; action("General settings") { generalSettings() }; action("Manage chats") { manageChatsMenu() }; action("Playback settings") { playbackOverlays() }; action("Clean media cache") { cleanMediaCache() }; action("Updates") { updater.menu() }
-        action("Reconnect") { Telegram.reconnect(); if (!busy) showChats(true) else status.text = "[TDLib] Reconnecting…" }
-        action("Logout") { AlertDialog.Builder(this).setMessage("Log out of this Telegram session? You can also revoke access in the official Telegram app under Settings > Devices. Local account history and Saved Messages documents are not automatically erased.").setNegativeButton("Cancel",null).setPositiveButton("Logout") { _,_ -> Telegram.authorize(TdApi.LogOut()) }.show() }
+        action(getString(R.string.receive)) { receiveMedia() }
+        action(getString(R.string.favorites)) { favoritesMenu() }
+        action(getString(R.string.continue_watching)) { historyMenu(true) }; action(getString(R.string.history)) { historyMenu() }; action(getString(R.string.general)) { generalSettings() }; action(getString(R.string.manage_chats)) { manageChatsMenu() }; action(getString(R.string.playback_settings)) { playbackOverlays() }; action(getString(R.string.clear_cache)) { cleanMediaCache() }; action(getString(R.string.updates)) { updater.menu() }
+        action(getString(R.string.reconnect)) { Telegram.reconnect(); if (!busy) showChats(true) else status.text = "[TDLib] Reconnecting…" }
+        action(getString(R.string.logout)) { AlertDialog.Builder(this).setMessage("Log out of this Telegram session? You can also revoke access in the official Telegram app under Settings > Devices. Local account history and Saved Messages documents are not automatically erased.").setNegativeButton(getString(R.string.cancel),null).setPositiveButton(getString(R.string.logout)) { _,_ -> Telegram.authorize(TdApi.LogOut()) }.show() }
         val activeIndex = displayedChats.indexOfFirst { it.id == chat?.id }.takeIf { it >= 0 }
         val pinned = chatPreferences().pins
         val primary = rows(body,displayedChats.map { chatRow(it,pinned = pinned) },selection = activeIndex)
@@ -762,7 +767,7 @@ class MainActivity : Activity() {
         if (busy) return; stopPinLookup(); token++; chat = c; topic = null; savedPosition = 0; topics = emptyList(); focusContentOnNextRender = true
         if(c.type is TdApi.ChatTypeSupergroup) {
             // isForum lives on Supergroup, not ChatTypeSupergroup.
-            screen = "topics"; clear("# ${c.title}"); action("Back") { onBackPressed() }
+            screen = "topics"; clear("# ${c.title}"); action(getString(R.string.back)) { onBackPressed() }
             task({
                 val sg = Telegram.call(TdApi.GetSupergroup((c.type as TdApi.ChatTypeSupergroup).supergroupId)) as TdApi.Supergroup
                 val forum = sg.isForum
@@ -771,7 +776,7 @@ class MainActivity : Activity() {
         } else openFiles(null)
     }
     private fun showTopics(preserveSelection: Boolean = false) {
-        screen = "topics"; clear("# ${chat?.title} / topics", "${topics.size} topics (first page)"); action("Back") { onBackPressed() }
+        screen = "topics"; clear("# ${chat?.title} / topics", "${topics.size} topics (first page)"); action(getString(R.string.back)) { onBackPressed() }
         if(!preserveSelection) savedPosition = topics.indexOfFirst { it.id == topic?.id }.coerceAtLeast(0)
         splitBody(topics.map { t -> Row(t.name,current = t.id == topic?.id) { openFiles(t) } })
     }
@@ -802,8 +807,8 @@ class MainActivity : Activity() {
         val sideFocus = if(!focusContentOnNextRender) sideListView?.takeIf { it.hasFocus() }?.selectedItemPosition?.takeIf { it >= 0 } else null
         if(screen == "files") rememberPrimarySelection()
         screen = "files"; val visible = entries.filter { it.name.contains(query,true) }; clear("# ${chat?.title}${topic?.let { " / ${it.name}" } ?: ""}", "${visible.size} entries · ${if(exhausted) "History exhausted" else "Partial index"}")
-        action("Back") { onBackPressed() }; action("Search") { prompt("Filter loaded names") { query = it; savedPosition = 0; focusContentOnNextRender = true; showFiles() } }; action("Clear filter") { query = ""; showFiles() }
-        if(!exhausted) action("Scan older") { scan() }
+        action(getString(R.string.back)) { onBackPressed() }; action(getString(R.string.search)) { prompt("Filter loaded names") { query = it; savedPosition = 0; focusContentOnNextRender = true; showFiles() } }; action(getString(R.string.clear_filter)) { query = ""; showFiles() }
+        if(!exhausted) action(getString(R.string.scan_older)) { scan() }
         watchHistory(); progressByKey = HistorySync.entries(this).associateBy { it.key }
         splitBody(visible.map { e ->
             val key = mediaHistoryKey(e)
@@ -845,7 +850,7 @@ class MainActivity : Activity() {
                 }
             }
         }
-        if(e.multipart && e.archive == null) AlertDialog.Builder(this).setTitle(e.name).setMessage("${e.files.size} contiguous numbered parts found. A missing final volume cannot be detected from names alone. Play these parts?").setNegativeButton("Cancel",null).setPositiveButton("Play") { _,_ -> play() }.show() else play()
+        if(e.multipart && e.archive == null) AlertDialog.Builder(this).setTitle(e.name).setMessage("${e.files.size} contiguous numbered parts found. A missing final volume cannot be detected from names alone. Play these parts?").setNegativeButton(getString(R.string.cancel),null).setPositiveButton(getString(R.string.play)) { _,_ -> play() }.show() else play()
     }
     private fun historyPlay(record: HistoryRecord, fromStart: Boolean, confirm: Boolean = false) {
         if(busy) { status.text = "Wait for the current request"; return }
@@ -875,7 +880,7 @@ class MainActivity : Activity() {
             if(Telegram.accountId == account) {
                 if(!confirm) choose(e,fromStart,record.key)
                 else if(active) AlertDialog.Builder(this).setTitle("Play on this TV?").setMessage(e.name)
-                    .setNegativeButton("Cancel",null).setPositiveButton("Play") { _,_ ->
+                    .setNegativeButton(getString(R.string.cancel),null).setPositiveButton(getString(R.string.play)) { _,_ ->
                         if(active && Telegram.accountId == account) choose(e,fromStart,record.key)
                     }.show()
             }
@@ -890,7 +895,7 @@ class MainActivity : Activity() {
             if(!active || Telegram.accountId != account || busy) return@receive
             AlertDialog.Builder(this).setTitle("Request from a paired device")
                 .setMessage("Look up ${source.messageIds.size} message(s) using this TV account? You can review the file before playing.")
-                .setNegativeButton("Cancel",null).setPositiveButton("Look up") { _,_ ->
+                .setNegativeButton(getString(R.string.cancel),null).setPositiveButton("Look up") { _,_ ->
                     if(active && Telegram.accountId == account) historyPlay(
                         HistoryRecord(key,"",0,0,0,"",false,source),false,true)
                 }.show()
@@ -901,8 +906,8 @@ class MainActivity : Activity() {
         val account = Telegram.accountId
         val bookmarks = Favorites(this,account)
         val rows = bookmarks.entries()
-        if(rows.isEmpty()) { status.text = "Long-press a file to add a favorite"; return }
-        AlertDialog.Builder(this).setTitle("Favorites").setItems(rows.map { it.name }.toTypedArray()) { _,i ->
+        if(rows.isEmpty()) { status.text = getString(R.string.empty_favorites); return }
+        AlertDialog.Builder(this).setTitle(getString(R.string.favorites)).setItems(rows.map { it.name }.toTypedArray()) { _,i ->
             if(account == Telegram.accountId) mediaActions(rows[i].key,rows[i].name,null,rows[i])
         }.show()
     }
@@ -917,10 +922,10 @@ class MainActivity : Activity() {
         val favorites = Favorites(this,account)
         val source = entry?.let { e -> relay.core.HistorySource(entryChatId(e),e.files.map { it.messageId },e.files.map { it.size }) }
             ?.takeIf { it.matches(key) } ?: record?.source
-        val actions = mutableListOf("Resume playback","Play from beginning","Remove progress")
-        if(favorites.contains(key)) actions.add("Remove favorite")
-        else if(source != null) actions.add("Add to favorites")
-        if(source != null && PlayerActivity.supportsGestures(this)) actions.add("Play on TV")
+        val actions = mutableListOf(getString(R.string.resume),getString(R.string.restart),getString(R.string.remove_progress))
+        if(favorites.contains(key)) actions.add(getString(R.string.remove_favorite))
+        else if(source != null) actions.add(getString(R.string.add_favorite))
+        if(source != null && PlayerActivity.supportsGestures(this)) actions.add(getString(R.string.cast))
         AlertDialog.Builder(this).setTitle(name).setItems(actions.toTypedArray()) { _,index ->
             when(index) {
                 0 -> open(false)
@@ -935,7 +940,7 @@ class MainActivity : Activity() {
                 }
                 2 -> AlertDialog.Builder(this).setTitle("Remove progress?")
                     .setMessage("Reset the saved position and remove this entry from History. If enabled, the reset will synchronize to your other updated Relay devices. The Telegram files are not deleted.")
-                    .setNegativeButton("Cancel",null).setPositiveButton("Remove") { _,_ ->
+                    .setNegativeButton(getString(R.string.cancel),null).setPositiveButton("Remove") { _,_ ->
                         if(Telegram.accountId == account && Telegram.isReady()) {
                             // A final checkpoint from a playing PiP instance must precede the reset.
                             PlayerActivity.closeIfPlaying(key)
@@ -955,11 +960,11 @@ class MainActivity : Activity() {
         val historyRows = records.take(100).map { r -> Row(r.name, progress = { r }, longPress = { if(Telegram.accountId == account) mediaActions(r.key,r.name,null,r) }) {
             if(Telegram.accountId == account) historyPlay(r,false)
         } }
-        val dialog = AlertDialog.Builder(this).setTitle(if(unfinished) "Continue watching" else "History / ${if(enabled) HistorySync.status else "Local only"}")
+        val dialog = AlertDialog.Builder(this).setTitle(if(unfinished) getString(R.string.continue_watching) else "History / ${if(enabled) HistorySync.status else "Local only"}")
             .setAdapter(rowAdapter(historyRows)) { _,index -> historyRows.getOrNull(index)?.run?.invoke() }
-            .setNeutralButton("Sync settings") { _,_ -> if(Telegram.accountId == account) historySettings() }
-            .setNegativeButton("Close",null)
-            .setPositiveButton(if(enabled) "Sync now" else "Enable sync") { _,_ ->
+            .setNeutralButton(getString(R.string.sync_settings)) { _,_ -> if(Telegram.accountId == account) historySettings() }
+            .setNegativeButton(getString(R.string.close),null)
+            .setPositiveButton(if(enabled) getString(R.string.sync_now) else getString(R.string.enable_sync)) { _,_ ->
                 if(Telegram.accountId == account) {
                     if(enabled) { HistorySync.request(this); status.text = "History sync requested" } else historySettings()
                 }
@@ -985,22 +990,22 @@ class MainActivity : Activity() {
                     0 -> if(enabled) HistorySync.enable(this,false)
                     else AlertDialog.Builder(this).setTitle("Sync via Saved Messages?")
                         .setMessage("Relay uploads filenames, hashed media IDs, playback positions and durations, completion/reset flags, update times and a random installation ID. Telegram cloud chats are NOT end-to-end encrypted. No account tokens or media bytes are included. Source identifiers require separate permission. Disable sync to stop future synchronization; delete previous documents manually in Saved Messages if desired.")
-                        .setNegativeButton("Cancel",null).setPositiveButton("Enable") { _,_ -> if(Telegram.accountId == account) HistorySync.enable(this,true) }.show()
+                        .setNegativeButton(getString(R.string.cancel),null).setPositiveButton("Enable") { _,_ -> if(Telegram.accountId == account) HistorySync.enable(this,true) }.show()
                     2 -> when {
                         HistorySync.library(this) -> HistorySync.shareLibrary(this,false)
                         !sources || !enabled -> status.text = "Enable progress sync and source sharing first"
                         else -> AlertDialog.Builder(this).setTitle("Sync library in Saved Messages?")
                             .setMessage("Upload and merge favorite names, chat, topic and message IDs, sizes, series names, languages and track labels. Saved Messages are not end-to-end encrypted. Disabling sync does not erase older copies.")
-                            .setNegativeButton("Cancel",null).setPositiveButton("Allow") { _,_ ->
+                            .setNegativeButton(getString(R.string.cancel),null).setPositiveButton("Allow") { _,_ ->
                                 if(Telegram.accountId == account) HistorySync.shareLibrary(this,true)
                             }.show()
                     }
                     1 -> if(sources) HistorySync.shareSources(this,false)
                     else AlertDialog.Builder(this).setTitle("Share Telegram source identifiers?")
                         .setMessage("When progress sync is on, Relay will additionally upload original chat IDs, ordered message IDs and part sizes in your Saved Messages JSON to allow direct playback on other devices. These identifiers may reveal the original source. Telegram does not end-to-end encrypt Saved Messages. Upgrade your other Relay devices first. You can turn this off at any time; previously uploaded documents may still contain identifiers.")
-                        .setNegativeButton("Cancel",null).setPositiveButton("Allow") { _,_ -> if(Telegram.accountId == account) HistorySync.shareSources(this,true) }.show()
+                        .setNegativeButton(getString(R.string.cancel),null).setPositiveButton("Allow") { _,_ -> if(Telegram.accountId == account) HistorySync.shareSources(this,true) }.show()
                 }
-            }.setNegativeButton("Close",null).show()
+            }.setNegativeButton(getString(R.string.close),null).show()
     }
     override fun onStart() { super.onStart(); foldObserver.start() }
     override fun onStop() { RelayPlayback.closePairing(); foldObserver.stop(); super.onStop() }

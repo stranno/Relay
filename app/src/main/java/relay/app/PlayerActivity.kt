@@ -242,6 +242,10 @@ class PlayerActivity: Activity() {
             if(player != null && !leaving) handler.postDelayed(this,1000)
         }
     }
+    override fun attachBaseContext(base: android.content.Context) {
+        super.attachBaseContext(InterfaceLanguage.wrap(base))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (!Telegram.isReady()) { startActivity(android.content.Intent(this, MainActivity::class.java)); finish(); return }
@@ -589,7 +593,7 @@ class PlayerActivity: Activity() {
     private fun pipActions(controls: PipControls?): List<RemoteAction> {
         if (controls == null || leaving || !pipReceiverRegistered) return emptyList()
         val toggle = pipAction(2, if (controls.pause) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
-            if (controls.pause) "Pause" else "Play", controls.canPlayPause)
+            if (controls.pause) getString(R.string.pause) else getString(R.string.play), controls.canPlayPause)
         val rewind = pipAction(1, android.R.drawable.ic_media_rew, "Back 10 seconds", controls.canSeek)
         val forward = pipAction(3, android.R.drawable.ic_media_ff, "Forward 10 seconds", controls.canSeek)
         // Prefer play/pause if an OEM exposes fewer than three action slots.
@@ -678,7 +682,7 @@ class PlayerActivity: Activity() {
                     archiveStatus?.text = "Archive could not be opened"
                     android.app.AlertDialog.Builder(this).setTitle("Archive not supported")
                         .setMessage(if(error is ArchiveException) error.message else "Could not read archive metadata. Check all volumes and your connection.")
-                        .setPositiveButton("Close") { _,_ -> finish() }.setOnCancelListener { finish() }.show()
+                        .setPositiveButton(getString(R.string.close)) { _,_ -> finish() }.setOnCancelListener { finish() }.show()
                 }
             }
         },"Relay archive metadata").apply { start() }
@@ -705,9 +709,9 @@ class PlayerActivity: Activity() {
         trackDefaults = TrackDefaults(this,p,playbackAccount,intent.getStringExtra("trackScope") ?: intent.getStringExtra("scope").orEmpty(),
             stableKey,name,actualName,buildMap {
                 if(PlaybackLaunch.first(PlaybackLaunch.previous(intent)) != null)
-                    put("Previous episode") { switchEpisode(true,false) }
+                    put(getString(R.string.previous)) { switchEpisode(true,false) }
                 if(PlaybackLaunch.first(nextQueue) != null)
-                    put("Next episode") { switchEpisode(false,false) }
+                    put(getString(R.string.next)) { switchEpisode(false,false) }
             }).also { p.addListener(it) }
         val head = ReadHead()
         val d = PlaybackDiagnostics(this, m, head, r, preferFfmpeg, startup); diagnostics = d; d.visible = debug && !isInPictureInPictureMode
@@ -735,7 +739,7 @@ class PlayerActivity: Activity() {
                 val report = playbackErrorReport(error.errorCodeName,error)
                 lastPlaybackError = report
                 if(!isFinishing && !isDestroyed) android.app.AlertDialog.Builder(this@PlayerActivity).setTitle("Playback error")
-                    .setMessage(report).setPositiveButton("Close") { _,_ -> finish() }.show()
+                    .setMessage(report).setPositiveButton(getString(R.string.close)) { _,_ -> finish() }.show()
             }
         })
         val uri = Uri.Builder().scheme("relay").authority("stream").appendPath(actualName).build()
@@ -748,8 +752,8 @@ class PlayerActivity: Activity() {
                     "NEXT" -> "Play the next episode?"
                     else -> "Play the previous episode?"
                 }
-                android.app.AlertDialog.Builder(this).setTitle(title).setNegativeButton("Cancel",null)
-                    .setPositiveButton("Confirm") { _,_ ->
+                android.app.AlertDialog.Builder(this).setTitle(title).setNegativeButton(getString(R.string.cancel),null)
+                    .setPositiveButton(getString(R.string.confirm)) { _,_ ->
                         if(player === p && foreground && playbackAccount == Telegram.accountId) {
                             if(verb == "SAVE") trackDefaults?.saveSeries() else switchEpisode(verb == "PREVIOUS",false)
                         }
