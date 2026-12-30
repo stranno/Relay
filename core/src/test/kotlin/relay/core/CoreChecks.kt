@@ -366,5 +366,22 @@ fun main() {
         check("private" !in report && report.length <= 800)
     }
     archiveChecks { name,fn -> test(name,fn) }
+    test("Spanish label hints respect regional metadata and ambiguity") {
+        check(TrackPolicy.language("es","Español España") == "es-es")
+        check(TrackPolicy.language("spa","Latino AC3") == "es-419")
+        check(TrackPolicy.language("es-ES","Latino") == "es-es")
+        check(TrackPolicy.language("es","Castellano Latino") == "es")
+        check(TrackPolicy.language("es","Platinum") == "es")
+    }
+    test("Regional track policy handles reordering, missing tracks and roles") {
+        val es = TrackPolicy.Track("es-es","full","aac",2,"")
+        val mx = es.copy(tag="es-mx")
+        val plain = es.copy(tag="es")
+        check(TrackPolicy.choose(es,listOf(mx,plain,es),0) == 2)
+        check(TrackPolicy.choose(es,listOf(mx,plain),0) == 1)
+        check(TrackPolicy.choose(es,listOf(mx,es.copy(role="forced"))) == null)
+        check(TrackPolicy.choose(es.copy(tag="es-419"),listOf(es,mx)) == 1)
+        check(TrackPolicy.choose(es,listOf(es,es),1) == 1)
+    }
     println("$passed checks passed")
 }

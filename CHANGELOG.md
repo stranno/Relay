@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.29 — Regional languages
+
+- Preserve Matroska LanguageBCP47 tags. Use conservative Spanish track name hints for generic tags and watch menus.
+
 ## 0.1.28 — Playback checks and prefetch
 
 - Run remote launch and Matroska checks before native builds. Retry cancelled episode prefetch with a three-second cooldown.

@@ -252,6 +252,7 @@ public class RelayMatroskaExtractor implements Extractor {
   private static final int ID_CUE_TIME = 0xB3;
   private static final int ID_CUE_TRACK_POSITIONS = 0xB7;
   private static final int ID_CUE_CLUSTER_POSITION = 0xF1;
+  private static final int ID_LANGUAGE_BCP47 = 0x22B59D;
   private static final int ID_LANGUAGE = 0x22B59C;
   private static final int ID_PROJECTION = 0x7670;
   private static final int ID_PROJECTION_TYPE = 0x7671;
@@ -705,6 +706,7 @@ public class RelayMatroskaExtractor implements Extractor {
       case ID_DOC_TYPE:
       case ID_NAME:
       case ID_CODEC_ID:
+      case ID_LANGUAGE_BCP47:
       case ID_LANGUAGE:
         return EbmlProcessor.ELEMENT_TYPE_STRING;
       case ID_CHAPTERS:
@@ -1246,6 +1248,17 @@ public class RelayMatroskaExtractor implements Extractor {
         break;
       case ID_CODEC_ID:
         getCurrentTrack(id).codecId = value;
+        break;
+      case ID_LANGUAGE_BCP47:
+        // Store separately so the legacy element cannot override a later or earlier tag.
+        if (value.length() <= 63 && value.matches("[a-zA-Z]{2,3}(-[a-zA-Z0-9]{1,8})*")) {
+          try {
+            getCurrentTrack(id).regionalLanguage =
+                new java.util.Locale.Builder().setLanguageTag(value).build().toLanguageTag();
+          } catch (java.util.IllformedLocaleException ignored) {
+            // Keep the legacy language.
+          }
+        }
         break;
       case ID_LANGUAGE:
         getCurrentTrack(id).language = value;
@@ -2218,6 +2231,7 @@ public class RelayMatroskaExtractor implements Extractor {
     // Text elements.
     public boolean flagForced;
     public boolean flagDefault = true;
+    @Nullable private String regionalLanguage;
     private String language = "eng";
 
     // Set when the output is initialized. nalUnitLengthFieldLength is only set for H264/H265.
@@ -2529,7 +2543,7 @@ public class RelayMatroskaExtractor implements Extractor {
               .setContainerMimeType(isWebm ? MimeTypes.VIDEO_WEBM : MimeTypes.VIDEO_MATROSKA)
               .setSampleMimeType(mimeType)
               .setMaxInputSize(maxInputSize)
-              .setLanguage(language)
+              .setLanguage(regionalLanguage != null ? regionalLanguage : language)
               .setSelectionFlags(selectionFlags)
               .setInitializationData(initializationData)
               .setCodecs(codecs)

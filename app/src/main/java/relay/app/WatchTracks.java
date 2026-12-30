@@ -72,7 +72,7 @@ final class WatchTracks {
     }
 
     private static TrackWire.Row describe(Format format, boolean selected) {
-        String language = format.language;
+        String language = relay.core.TrackPolicy.language(format.language, format.label);
         if (language == null || language.length() > 20 || !language.matches("[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8}){0,2}"))
             language = "und";
         String codec = switch (String.valueOf(format.sampleMimeType)) {

@@ -103,6 +103,7 @@ public final class RelayMatroskaChecks {
         }
         return mkvWithBlocks(codec, algorithm, blocks.toByteArray());
     }
+    private static byte[] languages = new byte[0];
     private static byte[] mkvWithBlocks(String codec, int algorithm, byte[] blocks) {
         byte[] encoding;
         if (algorithm == -1) encoding = new byte[0];
@@ -112,7 +113,7 @@ public final class RelayMatroskaChecks {
                         u(0x4254,algorithm))));
         byte[] video = elem(0xAE,u(0xD7,1),u(0x73C5,1),u(0x83,1),str(0x86,"V_VP8"),
                 elem(0xE0,u(0xB0,16),u(0xBA,16)));
-        byte[] sub = elem(0xAE,u(0xD7,2),u(0x73C5,2),
+        byte[] sub = elem(0xAE,languages,u(0xD7,2),u(0x73C5,2),
                 u(0x83,codec.equals("V_VP8") ? 1 : 17),str(0x86,codec),encoding,
                 codec.equals("V_VP8") ? elem(0xE0,u(0xB0,16),u(0xBA,16)) : new byte[0]);
         return concat(
@@ -175,6 +176,17 @@ public final class RelayMatroskaChecks {
 
     public static void main(String[] args) throws Exception {
         boundedInflater();
+        for (String tag : new String[]{"es-ES", "es-419", "pt-BR", "bad_tag"}) {
+            byte[] legacy = str(0x22B59C,"spa"), modern = str(0x22B59D,tag);
+            for (byte[] fields : new byte[][]{concat(legacy,modern),concat(modern,legacy)}) {
+                languages = fields;
+                Format format = parse(relay(),mkv("S_TEXT/UTF8",-1,new byte[]{65})).get(2).format;
+                check((tag.equals("bad_tag") ? "es" : tag).equalsIgnoreCase(format.language),
+                        tag + " became " + format.language);
+            }
+        }
+        languages = new byte[0];
+        System.out.println("PASS regional track tags, element ordering and malformed fallback");
         for (String url : new String[]{"https://localhost/a.mp4", "https://localhost/a.mkv",
                 "https://localhost/media"}) {
             Uri uri = Uri.parse(url);
