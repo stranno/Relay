@@ -244,3 +244,7 @@ Regional Matroska tags take precedence over Spanish name hints. Generic Spanish 
 3. Start playback on the TV. Select its address on the phone and **Connect**. Use play/pause, chapters, tracks, seeking or speed. The TV listener only runs during pairing and playback. Refresh after an episode change if the connection drops.
 
 Use **Forget TV** on the phone and revoke the corresponding device on the TV to unpair. Eight slots are available. An existing REmote Watch uses slot 1. All paired controllers have playback access. Neither Telegram credentials nor media contents pass through this channel.
+
+### Play on TV
+
+On the paired TV, choose **Receive from phone** in the chat browser. On Android, long-press a playable file, choose **Play on TV**, select its address and confirm. Confirm the lookup and file on the TV. Both devices need access to the same Telegram media. The TV resolves the exact messages and streams directly. Supports up to 64 parts with a valid history locator. Personal Saved Messages may have different identifiers across accounts.

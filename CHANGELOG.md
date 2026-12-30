@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1 — Play on TV preview
+
+- Send a bounded media locator to a paired TV in an explicit receive window. Confirm lookup and playback locally.
+
 ## 0.2.0 — Relay Remote preview
 
 - Add local file favorites and a last-session diagnostics summary.

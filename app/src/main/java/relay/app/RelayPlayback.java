@@ -119,6 +119,27 @@ public final class RelayPlayback {
         MAIN.postDelayed(session.expire, PAIR_MS);
     }
 
+    public static void receive(Activity activity, java.util.function.Consumer<String> accept) {
+        closePairing();
+        if (!paired(activity)) { settings(activity); return; }
+        Session session = new Session(activity, null, null, null);
+        pairing = session;
+        AlertDialog dialog = new AlertDialog.Builder(activity).setTitle("Receive from phone")
+                .setMessage("Waiting for one paired device for two minutes…")
+                .setNegativeButton("Cancel", null).create();
+        pairingDialog = dialog;
+        dialog.setOnDismissListener(d -> { if (pairing == session) closePairing(); });
+        session.finished = message -> { if (pairing == session) dialog.setMessage(message); };
+        session.receive = locator -> {
+            if (pairing != session || !dialog.isShowing()) return;
+            closePairing();
+            accept.accept(locator);
+        };
+        dialog.show();
+        session.start();
+        MAIN.postDelayed(session.expire, PAIR_MS);
+    }
+
     public static void closePairing() {
         Session previous = pairing; pairing = null;
         AlertDialog dialog = pairingDialog; pairingDialog = null;
@@ -203,10 +224,10 @@ public final class RelayPlayback {
         private volatile SSLServerSocket server;
         private volatile SSLSocket client;
         private int attempts = 5;
-        private java.util.function.Consumer<String> ready, finished;
+        private java.util.function.Consumer<String> ready, finished, receive;
         private final Runnable expire = () -> {
             close();
-            if (finished != null) finished.accept("Pairing expired. Close and try again.");
+            if (finished != null) finished.accept("Window expired. Close and try again.");
         };
         Session(Context context, String pin, Player player, AtomicReference<long[]> chapters) {
             this.context = context.getApplicationContext(); this.pin = pin;
@@ -255,6 +276,11 @@ public final class RelayPlayback {
                                 connection.startHandshake();
                                 String response = handle(PlaybackWire.read(connection.getInputStream()));
                                 PlaybackWire.write(connection.getOutputStream(), response);
+                                if (receive != null && response.equals("RWP1 RECEIVED")) {
+                                    String locator = pendingLocator;
+                                    MAIN.post(() -> receive.accept(locator));
+                                    break;
+                                }
                                 if (pin != null && (response.startsWith("RWP1 TOKEN ") || attempts <= 0)) {
                                     notifyMain(attempts <= 0 ? "Too many attempts. Close and pair again." : "Device paired. Start playback.");
                                     break;
@@ -274,6 +300,7 @@ public final class RelayPlayback {
             } finally { close(); }
         }
 
+        private String pendingLocator;
         private String handle(String line) throws Exception {
             String[] f = PlaybackWire.fields(line);
             if (closed) return PlaybackWire.error("BUSY");
@@ -294,6 +321,11 @@ public final class RelayPlayback {
             }
             if (f.length < 3 || !PlaybackWire.isToken(f[2]) ||
                     find(context, PlaybackWire.tokenHash(f[2])) < 0) return PlaybackWire.error("AUTH");
+            if (receive != null && f.length == 4 && "HANDOFF".equals(f[1])
+                    && SystemClock.elapsedRealtime() < expires && f[3].matches("[-a-z0-9.,:]{5,1850}")) {
+                pendingLocator = f[3];
+                return "RWP1 RECEIVED";
+            }
             if (player == null) return PlaybackWire.error("NO_PLAYER");
             FutureTask<String> task = new FutureTask<>(() -> onPlayer(f));
             MAIN.post(task);

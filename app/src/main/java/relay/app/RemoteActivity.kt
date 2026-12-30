@@ -67,6 +67,21 @@ class RemoteActivity : Activity() {
         for(host in store.all.keys.sorted()) {
             button(host) {
                 val pin = store.getString(host,null) ?: return@button
+                val locator = intent.getStringExtra("handoff")
+                if(locator != null) {
+                    AlertDialog.Builder(this).setTitle("Play on $host?")
+                        .setMessage("Open Receive from phone on the TV first. Send chat ID, message IDs and sizes to this paired TV?")
+                        .setNegativeButton("Cancel",null).setPositiveButton("Send") { _,_ ->
+                            runTask({
+                                val credential = SessionSecrets.remoteToken(this,pin)
+                                check(exchange(host,pin,"RWP1 HANDOFF $credential $locator").second == "RWP1 RECEIVED")
+                            }) {
+                                intent.removeExtra("handoff")
+                                status.text = "Request sent. Confirm on the TV."
+                            }
+                        }.show()
+                    return@button
+                }
                 AlertDialog.Builder(this).setTitle(host).setItems(arrayOf("Connect","Forget TV")) { _,i ->
                     if(i == 0) runTask({
                         SessionSecrets.remoteToken(this,pin)

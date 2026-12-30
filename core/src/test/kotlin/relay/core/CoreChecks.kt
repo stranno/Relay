@@ -387,5 +387,11 @@ fun main() {
         val expected = listOf("E1","e2","E02","E10","E999999999999999999999")
         check(expected.reversed().sortedWith(NaturalOrder) == expected)
     }
+    test("bounded TV handoff validates all message IDs and sizes") {
+        val full = HistorySource(-999L,(1L..64L).toList(),List(64) { 12345678901L })
+        check(MediaHandoff.decode(MediaHandoff.encode(full)) == full)
+        for(bad in listOf("0:1.2","1:0.2","1:1.2,1.3","1:1.-1","1:1.2/","1:1.2:1.3","x".repeat(2000)))
+            check(MediaHandoff.decode(bad) == null)
+    }
     println("$passed checks passed")
 }

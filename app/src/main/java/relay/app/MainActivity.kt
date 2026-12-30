@@ -746,6 +746,7 @@ class MainActivity : Activity() {
         screen = "chats"; displayedChats = visibleChats(); clear("RELAY / chats", catalogStatus(displayedChats.size))
         action("Refresh") { showChats(true) }; action("More chats") { chatLimit += 100; showChats(true) }
         if(PlayerActivity.supportsGestures(this)) action("Relay Remote") { startActivity(android.content.Intent(this,RemoteActivity::class.java)) }
+        action("Receive from phone") { receiveMedia() }
         action("Favorites") { favoritesMenu() }
         action("Continue watching") { historyMenu(true) }; action("History") { historyMenu() }; action("General settings") { generalSettings() }; action("Manage chats") { manageChatsMenu() }; action("Playback settings") { playbackOverlays() }; action("Clean media cache") { cleanMediaCache() }; action("Updates") { updater.menu() }
         action("Reconnect") { Telegram.reconnect(); if (!busy) showChats(true) else status.text = "[TDLib] Reconnecting…" }
@@ -845,7 +846,7 @@ class MainActivity : Activity() {
         }
         if(e.multipart && e.archive == null) AlertDialog.Builder(this).setTitle(e.name).setMessage("${e.files.size} contiguous numbered parts found. A missing final volume cannot be detected from names alone. Play these parts?").setNegativeButton("Cancel",null).setPositiveButton("Play") { _,_ -> play() }.show() else play()
     }
-    private fun historyPlay(record: HistoryRecord, fromStart: Boolean) {
+    private fun historyPlay(record: HistoryRecord, fromStart: Boolean, confirm: Boolean = false) {
         if(busy) { status.text = "Wait for the current request"; return }
         val account = Telegram.accountId
         if(account == 0L || !Telegram.isReady()) return
@@ -869,8 +870,32 @@ class MainActivity : Activity() {
                 Telegram.file(m,"${source.chatId}:history") ?: error("Original media is no longer available")
             }
             source.resolve(record.key,files) ?: error("Original media or multipart layout changed")
-        }) { e -> if(Telegram.accountId == account) choose(e,fromStart,record.key) }
+        }) { e ->
+            if(Telegram.accountId == account) {
+                if(!confirm) choose(e,fromStart,record.key)
+                else if(active) AlertDialog.Builder(this).setTitle("Play on this TV?").setMessage(e.name)
+                    .setNegativeButton("Cancel",null).setPositiveButton("Play") { _,_ ->
+                        if(active && Telegram.accountId == account) choose(e,fromStart,record.key)
+                    }.show()
+            }
+        }
     }
+    private fun receiveMedia() {
+        val account = Telegram.accountId
+        if(!active || busy || account == 0L) return
+        RelayPlayback.receive(this) { raw ->
+            val source = relay.core.MediaHandoff.decode(raw) ?: return@receive
+            val key = historyKey(source.chatId,source.messageIds,source.sizes) ?: return@receive
+            if(!active || Telegram.accountId != account || busy) return@receive
+            AlertDialog.Builder(this).setTitle("Request from a paired device")
+                .setMessage("Look up ${source.messageIds.size} message(s) using this TV account? You can review the file before playing.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Look up") { _,_ ->
+                    if(active && Telegram.accountId == account) historyPlay(
+                        HistoryRecord(key,"",0,0,0,"",false,source),false,true)
+                }.show()
+        }
+    }
+
     private fun favoritesMenu() {
         val account = Telegram.accountId
         val bookmarks = Favorites(this,account)
@@ -894,10 +919,15 @@ class MainActivity : Activity() {
         val actions = mutableListOf("Resume playback","Play from beginning","Remove progress")
         if(favorites.contains(key)) actions.add("Remove favorite")
         else if(source != null) actions.add("Add to favorites")
+        if(source != null && PlayerActivity.supportsGestures(this)) actions.add("Play on TV")
         AlertDialog.Builder(this).setTitle(name).setItems(actions.toTypedArray()) { _,index ->
             when(index) {
                 0 -> open(false)
                 1 -> open(true)
+                4 -> if(source != null && Telegram.accountId == account) {
+                    startActivity(android.content.Intent(this,RemoteActivity::class.java)
+                        .putExtra("handoff",relay.core.MediaHandoff.encode(source)))
+                }
                 3 -> if(Telegram.accountId == account) {
                     if(favorites.contains(key)) favorites.remove(key)
                     else if(source != null) favorites.save(key,name,source)

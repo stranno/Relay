@@ -91,3 +91,7 @@ To revoke Relay from another device, open the official Telegram client's Setting
 Relay Remote on Android stores the private IP and pinned TV fingerprint locally. Its credential is wrapped using Android Keystore. It polls playback only with the remote screen open. Forgetting the TV removes the local connection. Revoke its numbered slot on the TV to invalidate access. Pairing grants playback controls including seeking and speed changes. Local track defaults can retain language, normalized track labels, series names and source scopes for the active account. These preferences stay on the device.
 
 Local file favorites store names, chat and message identifiers and sizes separately from progress. Removing progress leaves favorites intact. Remove a bookmark from Favorites to delete its local locator. Last playback statistics remain in memory and exclude media names.
+
+## Optional Play on TV
+
+Selecting **Receive from phone** opens a separate two-minute, single-request window on the TV. A paired phone can send a private chat ID, message IDs and sizes over pinned TLS after a send confirmation. A TV confirmation is required before looking up the messages, and a second confirmation before playback. No lookup result, title, access status, media bytes or credentials are returned to the phone. The normal playback listener rejects handoffs.
