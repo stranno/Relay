@@ -242,7 +242,7 @@ class MainActivity : Activity() {
     private var historyPrefs: SharedPreferences? = null
     private var progressByKey = emptyMap<String,HistoryRecord>()
     private val historyListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == null || key == "own" || key == "merged") refreshFileProgress()
+        if (key == null || key == "own" || key == "merged" || key == "recent") refreshFileProgress()
     }
     private fun stopWatchingHistory() {
         historyPrefs?.unregisterOnSharedPreferenceChangeListener(historyListener)

@@ -22,6 +22,7 @@ jobs:
         run: bash tests/watch-playback/run-host-checks.sh
       - run: bash tests/remote-launch/run-host-checks.sh
       - run: bash tests/matroska/verify.sh
+      - run: bash tests/history/verify.sh
       - uses: android-actions/setup-android@v4.0.3
         with:
           packages: platform-tools

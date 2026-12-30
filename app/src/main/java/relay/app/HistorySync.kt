@@ -20,6 +20,7 @@ object HistorySync {
     private const val MARKER = "RelayHistoryV1"
     private const val MAX_BYTES = 2 * 1024 * 1024
     private const val MAX_DEVICES = 32
+    private val compactor = Executors.newSingleThreadExecutor()
     private val worker = Executors.newSingleThreadExecutor()
     private val running = AtomicBoolean(false)
     private val again = AtomicBoolean(false)
@@ -120,7 +121,8 @@ object HistorySync {
     private fun all(c: Context, account: Long): Map<String,HistoryRecord> {
         val own = read(c,account,"own")
         val merged = read(c,account,"merged")
-        return index ?: mergeHistory(own,merged).associateBy { it.key }.also { index = it }
+        val recent = read(c,account,"recent")
+        return index ?: mergeHistory(own,merged,recent).associateBy { it.key }.also { index = it }
     }
     @Synchronized fun entries(c: Context): List<HistoryRecord> {
         val a = Telegram.accountId; if(a == 0L) return emptyList()
@@ -155,9 +157,27 @@ object HistorySync {
         request(c)
     }
     private fun save(c: Context, a: Long, id: String, r: HistoryRecord) {
-        prefs(c,a).edit().putString("own",encode(mergeHistory(read(c,a,"own"),listOf(r)),id))
-            .putString("merged",encode(mergeHistory(read(c,a,"merged"),listOf(r)),id)).apply()
+        // A small journal makes the last checkpoint visible immediately and survives process exit.
+        val recent = mergeHistory(read(c,a,"recent"),listOf(r))
+        prefs(c,a).edit().putString("recent",encode(recent,id)).apply()
+        val app = c.applicationContext
+        compactor.execute { compact(app,a,id) }
     }
+
+    private fun compact(c: Context,a: Long,id: String) {
+        val p = prefs(c,a)
+        val journal = p.getString("recent",null) ?: return
+        val old = p.getString("own",null)
+        val recent = runCatching { decode(journal,id) }.getOrNull() ?: return
+        val previous = old?.let { runCatching { decode(it,id) }.getOrNull() ?: return } ?: emptyList()
+        val next = encode(mergeHistory(previous,recent),id)
+        synchronized(this) {
+            // A concurrent checkpoint schedules another pass and includes this journal.
+            if(p.getString("recent",null) == journal && p.getString("own",null) == old)
+                p.edit().putString("own",next).remove("recent").apply()
+        }
+    }
+    private fun own(c: Context,a: Long) = mergeHistory(read(c,a,"own"),read(c,a,"recent"))
     fun isRunning() = running.get()
     fun request(context: Context) {
         val c = context.applicationContext
@@ -226,13 +246,14 @@ object HistorySync {
         var includedSources = false
         val progress = synchronized(this) {
             checkAccount(c,a)
-            val local = read(c,a,"own")
+            val local = own(c,a)
             prefs(c,a).edit().putString("merged",encode(mergeHistory(read(c,a,"merged"),local,incoming),id)).apply()
             includedSources = prefs(c,a).getBoolean("shareSources",false)
             encode(local,id,includedSources)
         }
         val includeRequested = includedSources && library(c)
-        val includedLibrary = includeRequested && read(c,a,"own").isNotEmpty()
+        val hasHistory = synchronized(this) { own(c,a).isNotEmpty() }
+        val includedLibrary = includeRequested && hasHistory
         val own = if(includedLibrary) {
             val extra = LibrarySync.export(c,a)
             val combined = progress.dropLast(1) + ",\"library\":" + extra + "}"
@@ -241,7 +262,7 @@ object HistorySync {
         } else progress
         val localPrefs = prefs(c,a)
         val digest = java.security.MessageDigest.getInstance("SHA-256").digest(own.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) }
-        if(read(c,a,"own").isEmpty() || localPrefs.getString("uploaded",null) == digest && snapshots.containsKey(id)) return
+        if(!hasHistory || localPrefs.getString("uploaded",null) == digest && snapshots.containsKey(id)) return
         // If a first upload was accepted but not confirmed before timeout, avoid creating another message while it is pending.
         val pending = localPrefs.getLong("pending",0L)
         if(pending != 0L && snapshots[id] == null) {
