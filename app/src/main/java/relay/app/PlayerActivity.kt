@@ -119,7 +119,7 @@ class PlayerActivity: Activity() {
     private var nextCancelled = false
     private var nextArmed = false
     private var advancing = false
-    private var prefetchRequested = false
+    private var retryPrefetchAfter = 0L
     private var prefetchId = -1
     private var nextPanelTouch = false
     private lateinit var view: PlayerView
@@ -741,15 +741,17 @@ class PlayerActivity: Activity() {
             runCatching { Telegram.send(TdApi.CancelDownloadFile(id,false)) }
     }
     private fun prefetchNext(p: ExoPlayer) {
-        if(prefetchRequested || !playbackPrefs.getBoolean("nextEpisodePrefetch",true) || !p.isPlaying ||
+        if(prefetchId > 0 || android.os.SystemClock.elapsedRealtime() < retryPrefetchAfter || !playbackPrefs.getBoolean("nextEpisodePrefetch",true) || !p.isPlaying ||
             !Telegram.isReady() || Telegram.accountId != playbackAccount ||
             (p.totalBufferedDuration < 8000 && p.bufferedPosition < p.duration-250)) return
         val next = PlaybackLaunch.first(nextQueue) ?: return
         val id = next.getIntArray("ids")?.firstOrNull() ?: return
         val size = next.getLongArray("sizes")?.firstOrNull() ?: return
         if(physicalMap?.pieces?.any { it.fileId == id } != false) return
-        prefetchRequested = true; prefetchId = id
+        prefetchId = id
+        retryPrefetchAfter = android.os.SystemClock.elapsedRealtime() + 3000L
         runCatching { Telegram.send(TdApi.DownloadFile(id,4,0,minOf(512L*1024,size),false)) }
+            .onFailure { prefetchId = -1 }
     }
     private fun updateNext(p: ExoPlayer) {
         val panel = nextPanel ?: return

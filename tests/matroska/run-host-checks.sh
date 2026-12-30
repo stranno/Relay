@@ -12,6 +12,8 @@ base="$root/app/src/main/java"
 test="$root/tests/matroska"
 javac --release 17 -cp "$MEDIA3_CHECK_CLASSPATH" -d "$out" \
     "$base/androidx/media3/extractor/mkv/RelayMatroskaExtractor.java" \
+    "$base/androidx/media3/extractor/mkv/RelayMatroskaChapters.java" \
+    "$base/relay/remote/PlaybackWire.java" \
     "$base/androidx/media3/extractor/mkv/RelayZlibSubtitleInflater.java" \
     "$base/relay/app/RelayExtractorsFactory.java" \
     "$test/RelayMatroskaChecks.java" \

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.28 — Playback checks and prefetch
+
+- Run remote launch and Matroska checks before native builds. Retry cancelled episode prefetch with a three-second cooldown.
+
 ## 0.1.27 — Watch audio and subtitle selection
 
 - REmote Watch 0.1.17 can request supported audio or subtitle tracks on demand, change one track or turn subtitles off. Existing watch pairings, playback controls and app links are unchanged.
