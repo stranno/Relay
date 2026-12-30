@@ -92,20 +92,41 @@ object HistorySync {
         }
         return body.append("]}").toString()
     }
-    private fun read(c: Context, account: Long, slot: String): List<HistoryRecord> = prefs(c,account).getString(slot,null)?.let { runCatching { decode(it) }.getOrDefault(emptyList()) } ?: emptyList()
-    private fun all(c: Context, account: Long): List<HistoryRecord> = mergeHistory(read(c,account,"own"),read(c,account,"merged"))
+    // SharedPreferences strings are immutable. Reuse decoded snapshots until a writer replaces one.
+    private data class Snapshot(val json: String, val rows: List<HistoryRecord>)
+    private var cachedAccount = 0L
+    private val slots = mutableMapOf<String,Snapshot>()
+    private var index: Map<String,HistoryRecord>? = null
+    @Synchronized private fun read(c: Context, account: Long, slot: String): List<HistoryRecord> {
+        if(cachedAccount != account) {
+            cachedAccount = account
+            slots.clear()
+            index = null
+        }
+        val raw = prefs(c,account).getString(slot,null).orEmpty()
+        slots[slot]?.takeIf { it.json == raw }?.let { return it.rows }
+        val rows = if(raw.isEmpty()) emptyList() else runCatching { decode(raw) }.getOrDefault(emptyList())
+        slots[slot] = Snapshot(raw,rows)
+        index = null
+        return rows
+    }
+    private fun all(c: Context, account: Long): Map<String,HistoryRecord> {
+        val own = read(c,account,"own")
+        val merged = read(c,account,"merged")
+        return index ?: mergeHistory(own,merged).associateBy { it.key }.also { index = it }
+    }
     @Synchronized fun entries(c: Context): List<HistoryRecord> {
         val a = Telegram.accountId; if(a == 0L) return emptyList()
-        return visibleHistory(all(c,a))
+        return visibleHistory(all(c,a).values)
     }
     @Synchronized fun position(c: Context, key: String): Long? {
         val a = Telegram.accountId; if(a == 0L) return null
-        return historyPosition(all(c,a).firstOrNull { it.key == key })
+        return historyPosition(all(c,a)[key])
     }
     @Synchronized fun record(c: Context, key: String, name: String, position: Long, duration: Long, completed: Boolean,
         source: HistorySource? = null, account: Long = Telegram.accountId) {
         if(account == 0L || Telegram.accountId != account || !Telegram.isReady()) return
-        val previous = all(c,account).firstOrNull { it.key == key }
+        val previous = all(c,account)[key]
         val id = device(c)
         val r = HistoryRecord(key,name.take(512),position.coerceAtLeast(0),duration.coerceAtLeast(0),
             nextHistoryTimestamp(System.currentTimeMillis(),previous?.updated),id,completed,source?.takeIf { it.matches(key) })
@@ -113,7 +134,7 @@ object HistorySync {
     }
     @Synchronized fun remove(c: Context, account: Long, key: String, name: String, legacyKey: String?) {
         if(account == 0L || Telegram.accountId != account || !Telegram.isReady()) return
-        val previous = all(c,account).firstOrNull { it.key == key }
+        val previous = all(c,account)[key]
         val id = device(c)
         val reset = HistoryRecord(key,name.take(512),0,0,nextHistoryTimestamp(System.currentTimeMillis(),previous?.updated),id,false,deleted = true)
         save(c,account,id,reset)

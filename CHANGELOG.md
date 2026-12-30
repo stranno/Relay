@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.31 — Catalog and history
+
+- Add Continue watching and natural file ordering. Reuse account-scoped history snapshots and catalog identity indexes.
+
 ## 0.1.30 — Playback defaults
 
 - Add local audio and subtitle defaults by file, series and forum topic. Support explicit subtitle deactivation and configurable global language tags.

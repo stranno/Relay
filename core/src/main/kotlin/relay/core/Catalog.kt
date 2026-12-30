@@ -80,6 +80,6 @@ object Catalog {
             }
             output.add(MediaEntry(display,sorted.map { it.second },issue,sorted.size > 1 || group.kind != "binary" || group.archive == null,group.archive))
         }
-        return output.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+        return output.sortedWith(compareBy(NaturalOrder) { it.name })
     }
 }

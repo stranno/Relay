@@ -214,7 +214,20 @@ class MainActivity : Activity() {
     private var token = 0
     private var chatLimit = 100
     private var query = ""
+    private var entryKeys = java.util.IdentityHashMap<MediaEntry,String?>()
+    private var byKey = emptyMap<String,MediaEntry>()
     private var entries = listOf<MediaEntry>()
+        set(value) {
+            field = value
+            entryKeys.clear()
+            byKey = buildMap {
+                for(entry in value) {
+                    val key = calculateKey(entry)
+                    entryKeys[entry] = key
+                    if(key != null && entry.issue == null) put(key,entry)
+                }
+            }
+        }
     private var listView: ListView? = null
     private var sideListView: ListView? = null
     private var focusContentOnNextRender = false
@@ -728,7 +741,7 @@ class MainActivity : Activity() {
         if(refresh) { stopPinLookup(); attemptedPinned.clear() }
         screen = "chats"; displayedChats = visibleChats(); clear("RELAY / chats", catalogStatus(displayedChats.size))
         action("Refresh") { showChats(true) }; action("More chats") { chatLimit += 100; showChats(true) }
-        action("History") { historyMenu() }; action("General settings") { generalSettings() }; action("Manage chats") { manageChatsMenu() }; action("Playback settings") { playbackOverlays() }; action("Clean media cache") { cleanMediaCache() }; action("Updates") { updater.menu() }
+        action("Continue watching") { historyMenu(true) }; action("History") { historyMenu() }; action("General settings") { generalSettings() }; action("Manage chats") { manageChatsMenu() }; action("Playback settings") { playbackOverlays() }; action("Clean media cache") { cleanMediaCache() }; action("Updates") { updater.menu() }
         action("Reconnect") { Telegram.reconnect(); if (!busy) showChats(true) else status.text = "[TDLib] Reconnecting…" }
         action("Logout") { AlertDialog.Builder(this).setMessage("Log out of this Telegram session? You can also revoke access in the official Telegram app under Settings > Devices. Local account history and Saved Messages documents are not automatically erased.").setNegativeButton("Cancel",null).setPositiveButton("Logout") { _,_ -> Telegram.authorize(TdApi.LogOut()) }.show() }
         val activeIndex = displayedChats.indexOfFirst { it.id == chat?.id }.takeIf { it >= 0 }
@@ -793,8 +806,9 @@ class MainActivity : Activity() {
         },sideFocus)
     }
     private fun entryChatId(e: MediaEntry): Long = e.files.firstOrNull()?.scope?.substringBefore(':')?.toLongOrNull() ?: 0L
-    private fun mediaHistoryKey(e: MediaEntry) = historyKey(entryChatId(e),e.files.map { it.messageId },e.files.map { it.size })
-    private fun loadedEntry(key: String) = entries.firstOrNull { it.issue == null && mediaHistoryKey(it) == key }
+    private fun mediaHistoryKey(e: MediaEntry) = if(entryKeys.containsKey(e)) entryKeys[e] else calculateKey(e)
+    private fun calculateKey(e: MediaEntry) = historyKey(entryChatId(e),e.files.map { it.messageId },e.files.map { it.size })
+    private fun loadedEntry(key: String) = byKey[key]
     private fun legacyMediaKey(e: MediaEntry) =
         "${e.files.first().scope}:${e.files.joinToString(",") { it.id.toString() }}:${e.files.joinToString(",") { it.size.toString() }}"
     private fun choose(e: MediaEntry, fromStart: Boolean = false, verifiedKey: String? = null) {
@@ -876,15 +890,15 @@ class MainActivity : Activity() {
             }
         }.show()
     }
-    private fun historyMenu() {
+    private fun historyMenu(unfinished: Boolean = false) {
         val account = Telegram.accountId
         if (account == 0L) { status.text = "Waiting for account information"; return }
-        val records = HistorySync.entries(this)
+        val records = HistorySync.entries(this).filter { !unfinished || (!it.completed && it.position > 0) }
         val enabled = HistorySync.enabled(this)
         val historyRows = records.take(100).map { r -> Row(r.name, progress = { r }, longPress = { if(Telegram.accountId == account) mediaActions(r.key,r.name,null,r) }) {
             if(Telegram.accountId == account) historyPlay(r,false)
         } }
-        val dialog = AlertDialog.Builder(this).setTitle("History / ${if(enabled) HistorySync.status else "Local only"}")
+        val dialog = AlertDialog.Builder(this).setTitle(if(unfinished) "Continue watching" else "History / ${if(enabled) HistorySync.status else "Local only"}")
             .setAdapter(rowAdapter(historyRows)) { _,index -> historyRows.getOrNull(index)?.run?.invoke() }
             .setNeutralButton("Sync settings") { _,_ -> if(Telegram.accountId == account) historySettings() }
             .setNegativeButton("Close",null)

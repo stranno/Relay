@@ -383,5 +383,9 @@ fun main() {
         check(TrackPolicy.choose(es.copy(tag="es-419"),listOf(es,mx)) == 1)
         check(TrackPolicy.choose(es,listOf(es,es),1) == 1)
     }
+    test("natural numbering and padding") {
+        val expected = listOf("E1","e2","E02","E10","E999999999999999999999")
+        check(expected.reversed().sortedWith(NaturalOrder) == expected)
+    }
     println("$passed checks passed")
 }
