@@ -2,6 +2,7 @@
 
 ## 0.2.1 — Play on TV preview
 
+- Add bidirectional episode navigation, TV-confirmed remote requests and separately authorized library sync.
 - Send a bounded media locator to a paired TV in an explicit receive window. Confirm lookup and playback locally.
 
 ## 0.2.0 — Relay Remote preview

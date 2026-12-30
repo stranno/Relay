@@ -979,12 +979,22 @@ class MainActivity : Activity() {
         val sources = HistorySync.sharesSources(this)
         AlertDialog.Builder(this).setTitle("History synchronization")
             .setItems(arrayOf(if(enabled) "Disable progress sync" else "Enable progress sync",
-                if(sources) "Stop sharing source identifiers" else "Share source identifiers (resume on other devices)")) { _,index ->
+                if(sources) "Stop sharing source identifiers" else "Share source identifiers (resume on other devices)",
+                if(HistorySync.library(this)) "Stop syncing favorites and track preferences" else "Sync favorites and track preferences")) { _,index ->
                 if(Telegram.accountId == account) when(index) {
                     0 -> if(enabled) HistorySync.enable(this,false)
                     else AlertDialog.Builder(this).setTitle("Sync via Saved Messages?")
                         .setMessage("Relay uploads filenames, hashed media IDs, playback positions and durations, completion/reset flags, update times and a random installation ID. Telegram cloud chats are NOT end-to-end encrypted. No account tokens or media bytes are included. Source identifiers require separate permission. Disable sync to stop future synchronization; delete previous documents manually in Saved Messages if desired.")
                         .setNegativeButton("Cancel",null).setPositiveButton("Enable") { _,_ -> if(Telegram.accountId == account) HistorySync.enable(this,true) }.show()
+                    2 -> when {
+                        HistorySync.library(this) -> HistorySync.shareLibrary(this,false)
+                        !sources || !enabled -> status.text = "Enable progress sync and source sharing first"
+                        else -> AlertDialog.Builder(this).setTitle("Sync library in Saved Messages?")
+                            .setMessage("Upload and merge favorite names, chat, topic and message IDs, sizes, series names, languages and track labels. Saved Messages are not end-to-end encrypted. Disabling sync does not erase older copies.")
+                            .setNegativeButton("Cancel",null).setPositiveButton("Allow") { _,_ ->
+                                if(Telegram.accountId == account) HistorySync.shareLibrary(this,true)
+                            }.show()
+                    }
                     1 -> if(sources) HistorySync.shareSources(this,false)
                     else AlertDialog.Builder(this).setTitle("Share Telegram source identifiers?")
                         .setMessage("When progress sync is on, Relay will additionally upload original chat IDs, ordered message IDs and part sizes in your Saved Messages JSON to allow direct playback on other devices. These identifiers may reveal the original source. Telegram does not end-to-end encrypt Saved Messages. Upgrade your other Relay devices first. You can turn this off at any time; previously uploaded documents may still contain identifiers.")

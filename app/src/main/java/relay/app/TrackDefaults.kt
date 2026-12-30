@@ -14,7 +14,7 @@ import relay.core.TrackPolicy
 import relay.core.TrackPolicy.Track
 import java.util.Locale
 
-/** Preferences stay on the device. Only explicit saves affect future episodes. */
+/** Preferences stay local unless library sync is enabled. Only explicit saves affect future episodes. */
 internal class TrackDefaults(
     private val host: Activity, private val player: Player, private val account: Long,
     scope: String, key: String?, name: String, innerName: String,
@@ -155,20 +155,20 @@ internal class TrackDefaults(
     }
 
     private fun save(scope: String, which: Int, reset: Boolean) {
-        val edit = prefs.edit()
+        val changes = mutableMapOf<String,String?>()
         for((i,type) in listOf(audio,text).withIndex()) {
             if(which != 2 && which != i) continue
             val key = "$scope/$type"
-            if(reset) { edit.remove(key); continue }
+            if(reset) { changes[key] = null; continue }
             val list = options(type)
             val index = list.indexOfFirst { it.group.isTrackSelected(it.index) }
             if(index < 0 && type == audio) return unavailable()
             val value = if(index < 0) "off" else with(list[index].track) {
                 JSONArray().put(tag).put(role).put(codec).put(channels).put(label).put(index).toString()
             }
-            edit.putString(key,value)
+            changes[key] = value
         }
-        edit.apply()
+        LibrarySync.update(prefs,changes)
         Toast.makeText(host,if(reset) R.string.tracks_reset else R.string.tracks_saved,Toast.LENGTH_SHORT).show()
     }
 
@@ -189,14 +189,14 @@ internal class TrackDefaults(
             AlertDialog.Builder(host).setTitle(R.string.tracks_global).setItems(rows.toTypedArray()) { _,i ->
                 if(i == 2) {
                     AlertDialog.Builder(host).setTitle(R.string.tracks_mode).setItems(labels.toTypedArray()) { _,j ->
-                        prefs.edit().putString("mode",modes[j]).apply()
+                        LibrarySync.update(prefs,mapOf("mode" to modes[j]))
                         settings(host)
                     }.show()
                 } else {
                     val tags = listOf("es-ES","es-419","en","ja","fr","de","it","pt-PT","pt-BR")
                     val values = listOf(labels.first()) + tags + host.getString(R.string.tracks_custom)
                     fun store(tag: String?) {
-                        prefs.edit().putString("lang/${types[i]}",tag?.lowercase(Locale.ROOT)).apply()
+                        LibrarySync.update(prefs,mapOf("lang/${types[i]}" to tag?.lowercase(Locale.ROOT)))
                         settings(host)
                     }
                     AlertDialog.Builder(host).setTitle(R.string.tracks_language).setItems(values.toTypedArray()) { _,j ->

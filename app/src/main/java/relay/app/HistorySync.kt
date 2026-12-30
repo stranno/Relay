@@ -42,7 +42,14 @@ object HistorySync {
     fun sharesSources(c: Context): Boolean = Telegram.accountId.let { it != 0L && prefs(c,it).getBoolean("shareSources",false) }
     fun shareSources(c: Context, value: Boolean) {
         val account = Telegram.accountId; if(account == 0L) return
-        prefs(c,account).edit().putBoolean("shareSources",value).apply()
+        prefs(c,account).edit().putBoolean("shareSources",value).also { if(!value) it.remove("library") }.apply()
+        request(c)
+    }
+    fun library(c: Context): Boolean = sharesSources(c) && prefs(c,Telegram.accountId).getBoolean("library",false)
+    fun shareLibrary(c: Context, value: Boolean) {
+        val account = Telegram.accountId
+        if(account == 0L || value && !sharesSources(c)) return
+        prefs(c,account).edit().putBoolean("library",value).apply()
         request(c)
     }
     private fun decodeSource(o: JSONObject, key: String): HistorySource? = runCatching {
@@ -203,6 +210,7 @@ object HistorySync {
             if(next == 0L || next == from) break
             from = next
         }
+        if(library(c)) LibrarySync.migrate(c,a)
         var incoming = emptyList<HistoryRecord>()
         for((owner,m) in snapshots) {
             checkAccount(c,a)
@@ -210,16 +218,27 @@ object HistorySync {
             val file = Telegram.call(TdApi.DownloadFile(doc.id,8,0,0,true)) as TdApi.File
             if(!file.local.isDownloadingCompleted) throw IllegalStateException("History download incomplete")
             val f = File(file.local.path); if(f.length() !in 1L..MAX_BYTES.toLong()) continue
-            incoming = mergeHistory(incoming,runCatching { decode(f.readText(Charsets.UTF_8),owner) }.getOrDefault(emptyList()))
+            val raw = f.readText(Charsets.UTF_8)
+            val rows = runCatching { decode(raw,owner) }.getOrNull() ?: continue
+            incoming = mergeHistory(incoming,rows)
+            if(library(c)) JSONObject(raw).optJSONArray("library")?.let { LibrarySync.merge(c,a,it) }
         }
         var includedSources = false
-        val own = synchronized(this) {
+        val progress = synchronized(this) {
             checkAccount(c,a)
             val local = read(c,a,"own")
             prefs(c,a).edit().putString("merged",encode(mergeHistory(read(c,a,"merged"),local,incoming),id)).apply()
             includedSources = prefs(c,a).getBoolean("shareSources",false)
             encode(local,id,includedSources)
         }
+        val includeRequested = includedSources && library(c)
+        val includedLibrary = includeRequested && read(c,a,"own").isNotEmpty()
+        val own = if(includedLibrary) {
+            val extra = LibrarySync.export(c,a)
+            val combined = progress.dropLast(1) + ",\"library\":" + extra + "}"
+            require(combined.toByteArray().size <= MAX_BYTES)
+            combined
+        } else progress
         val localPrefs = prefs(c,a)
         val digest = java.security.MessageDigest.getInstance("SHA-256").digest(own.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) }
         if(read(c,a,"own").isEmpty() || localPrefs.getString("uploaded",null) == digest && snapshots.containsKey(id)) return
@@ -233,6 +252,7 @@ object HistorySync {
         }
         checkAccount(c,a)
         if(includedSources && !prefs(c,a).getBoolean("shareSources",false)) return
+        if(includedLibrary && !library(c)) return
         val outDir = File(c.cacheDir,"relay-history-out/$digest").apply { mkdirs() }
         val file = File(outDir,"relay-history-$id.json"); file.writeText(own,Charsets.UTF_8)
         val inputDocument = TdApi.InputDocument().apply {

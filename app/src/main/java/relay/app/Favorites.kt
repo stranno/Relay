@@ -6,18 +6,19 @@ import org.json.JSONObject
 import relay.core.HistoryRecord
 import relay.core.HistorySource
 
-/** Explicit bookmarks never enter synchronized progress snapshots. */
+/** Bookmarks remain separate from playback progress. */
 internal class Favorites(context: Context, account: Long) {
     private val prefs = context.getSharedPreferences("favorites-$account",0)
     fun contains(key: String) = prefs.contains(key)
-    fun remove(key: String) = prefs.edit().remove(key).apply()
+    fun remove(key: String) = LibrarySync.update(prefs,mapOf(key to null))
     fun save(key: String, name: String, source: HistorySource) {
         require(source.matches(key))
         val row = JSONObject().put("name",name.take(512)).put("chat",source.chatId)
             .put("ids",JSONArray(source.messageIds)).put("sizes",JSONArray(source.sizes))
-        prefs.edit().putString(key,row.toString()).apply()
+        LibrarySync.update(prefs,mapOf(key to row.toString()))
     }
     fun entries() = prefs.all.mapNotNull { (key,value) ->
+        if(key.startsWith("@")) return@mapNotNull null
         runCatching {
             val row = JSONObject(value as String)
             fun list(field: String) = row.getJSONArray(field).let { array -> List(array.length()) { array.getLong(it) } }

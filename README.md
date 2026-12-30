@@ -233,7 +233,7 @@ Relay’s own source is licensed under the [GNU General Public License, version 
 
 Use **Playback settings → Playback defaults** to choose language tags and a subtitle mode. For **When audio differs**, set a subtitle language. The comparison uses the base language. In the player, open the preferences icon to select tracks and save audio, subtitles or both. **Off** disables forced subtitles too. Reset a scope to inherit the next applicable rule. Changes to saved defaults take effect on the next player start.
 
-File settings take precedence over a recognized series in the same chat and topic, then the topic and global settings. Series matching uses the normalized title before the episode number across seasons. Use topic defaults for unnamed episodes. Direct History playback can restore a topic after the file has been opened from the catalog on this device. Rules and track descriptors are private to the local account and are not uploaded to Telegram.
+File settings take precedence over a recognized series in the same chat and topic, then the topic and global settings. Series matching uses the normalized title before the episode number across seasons. Use topic defaults for unnamed episodes. Direct History playback can restore a topic after the file has been opened from the catalog on this device. Rules are local by default. See optional library sync below.
 
 Regional Matroska tags take precedence over Spanish name hints. Generic Spanish can match either preference. Explicit Spain and Latin America tags do not substitute for each other. Missing audio falls back to Media3. Missing requested subtitles stay off. The selector checks supported tracks, roles, label, channels and codec before using the previous ordinal as a tie breaker. Identical unlabelled tracks may require manual selection.
 
@@ -241,10 +241,16 @@ Regional Matroska tags take precedence over Spanish name hints. Generic Spanish 
 
 1. On the TV, open **General settings → Remote devices → Pair a device**. Note the slot number for revocation.
 2. On the phone, open **Relay Remote → Pair a TV** on the same trusted private network. Enter the displayed IPv4 address, 16 fingerprint characters and PIN. The app verifies the prefix before sending the PIN and pins the full public key for future connections.
-3. Start playback on the TV. Select its address on the phone and **Connect**. Use play/pause, chapters, tracks, seeking or speed. The TV listener only runs during pairing and playback. Refresh after an episode change if the connection drops.
+3. Start playback on the TV. Select its address on the phone and **Connect**. Use play/pause, chapters, tracks, seeking or speed. The TV listener only runs during pairing, explicit reception and playback. Refresh after an episode change if the connection drops.
 
 Use **Forget TV** on the phone and revoke the corresponding device on the TV to unpair. Eight slots are available. An existing REmote Watch uses slot 1. All paired controllers have playback access. Neither Telegram credentials nor media contents pass through this channel.
 
 ### Play on TV
 
 On the paired TV, choose **Receive from phone** in the chat browser. On Android, long-press a playable file, choose **Play on TV**, select its address and confirm. Confirm the lookup and file on the TV. Both devices need access to the same Telegram media. The TV resolves the exact messages and streams directly. Supports up to 64 parts with a valid history locator. Personal Saved Messages may have different identifiers across accounts.
+
+### Optional library synchronization
+
+In **History → Sync settings**, enable progress sync, source sharing and then library sync on each device. Favorites and saved language and track choices merge during history sync. A device needs local playback history to publish its changes. Origin hints, decoder settings, TV credentials and performance settings remain local. The newest change per setting wins, including resets. A snapshot is limited to 1,000 library keys, 384 KiB of library data and 2 MiB total. Oversized snapshots are left pending. Turn off library sync to continue syncing progress independently.
+
+**Previous episode** and **Next episode** appear in the track menu for consecutive, unambiguous episodes loaded in the same forum topic and season with Next episode enabled. Manual navigation preserves progress. Remote episode navigation and saving series defaults require confirmation on the TV.
