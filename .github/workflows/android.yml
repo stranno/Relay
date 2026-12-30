@@ -26,7 +26,17 @@ jobs:
         with:
           packages: platform-tools
       - run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1'
+      - name: Reuse matching native libraries and corresponding source
+        id: native
+        uses: actions/cache@v4
+        with:
+          path: |
+            .relay-ffmpeg/jniLibs
+            .relay-ffmpeg/ffmpeg-source.tar.gz
+            .relay-ffmpeg/BUILD-INFO.txt
+          key: relay-ffmpeg-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/scripts/build_ffmpeg.sh', 'app/src/main/cpp/**') }}
       - name: Build pinned FFmpeg audio extension (four ABIs)
+        if: steps.native.outputs.cache-hit != 'true'
         run: bash .github/scripts/build_ffmpeg.sh
       - uses: gradle/actions/setup-gradle@v4
         with:
