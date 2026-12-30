@@ -121,7 +121,7 @@ class TdRangeReader(context: Context, private val startup: StartupProbe, private
                 requestedStart = position; requestedEnd = position+limit; lastRequest = now
                 status = "Buffering file ${piece.fileId} @ $position"
             }
-            try { Thread.sleep(100) } catch (e: InterruptedException) { Thread.currentThread().interrupt(); throw IOException("Interrupted",e) }
+            try { Telegram.awaitFile(piece.fileId) } catch (e: InterruptedException) { Thread.currentThread().interrupt(); throw IOException("Interrupted",e) }
         }
     }
     /** Cancel before waiting for synchronized read; do not delete data while a file is being read. */

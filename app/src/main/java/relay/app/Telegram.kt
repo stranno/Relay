@@ -22,6 +22,14 @@ import java.io.File
 object Telegram {
     @Volatile private var native: Client? = null
     @Volatile var closedForExit = false; private set
+    // A missed notification costs at most one normal polling interval.
+    private val waits = java.util.concurrent.ConcurrentHashMap<java.util.concurrent.CountDownLatch,Int>()
+    fun awaitFile(id: Int) {
+        val signal = CountDownLatch(1)
+        waits[signal] = id
+        try { signal.await(100,TimeUnit.MILLISECONDS) }
+        finally { waits.remove(signal) }
+    }
     fun hasClient() = native != null
     internal fun cacheClient(): Client? = native?.takeIf { isReady() }
     fun isReady() = native != null && !closedForExit && auth is TdApi.AuthorizationStateReady
@@ -146,6 +154,9 @@ object Telegram {
         auth = null; authError = null; connectionState = null
         watchNetwork(app)
         val client = Client.create({ obj ->
+            if(obj is TdApi.UpdateFile && waits.isNotEmpty()) {
+                for((signal,id) in waits) if(id == obj.file.id) signal.countDown()
+            }
             if (obj is TdApi.UpdateMessageSendSucceeded || obj is TdApi.UpdateMessageSendFailed) {
                 if(sentMessages.size > 64) sentMessages.clear()
                 when(obj) {
