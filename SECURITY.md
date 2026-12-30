@@ -46,3 +46,5 @@ listener stops with its owning activity/player; up to eight independent controll
 installation. An adjacent network peer can still attempt denial-of-service.
 These mechanisms have host logic tests, not an independent security audit or
 completed hardware validation.
+
+**Playback extensions.** The TV validates absolute position seeking against known duration and accepts speed changes from 0.5× to 2×. Remote navigation and series-default requests open confirmation dialogs on the TV. Play on TV requires a separate timed receive window and explicit local confirmation before looking up or playing a locator. The phone pins the complete TV key after verifying the displayed prefix. Forgetting the TV on a phone does not revoke the TV slot.
