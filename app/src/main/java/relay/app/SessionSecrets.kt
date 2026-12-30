@@ -120,4 +120,20 @@ internal object SessionSecrets {
         val wrapped = try { seal(p,bytes,API_PURPOSE) } finally { bytes.fill(0) }
         persist(p.edit().putInt("apiId",id).putString(API,wrapped).remove("apiHash"))
     }
+
+    @Synchronized fun saveRemote(c: Context, pin: String, token: String) {
+        val p = prefs(c)
+        val field = "remote/$pin"
+        val bytes = token.toByteArray(Charsets.US_ASCII)
+        try { check(p.edit().putString(field,seal(p,bytes,field)).commit()) }
+        finally { bytes.fill(0) }
+    }
+    @Synchronized fun remoteToken(c: Context, pin: String): String {
+        val field = "remote/$pin"
+        val bytes = open(prefs(c),field,field)
+        return try { bytes.toString(Charsets.US_ASCII) } finally { bytes.fill(0) }
+    }
+    @Synchronized fun forgetRemote(c: Context, pin: String) {
+        prefs(c).edit().remove("remote/$pin").apply()
+    }
 }

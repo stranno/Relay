@@ -161,7 +161,7 @@ class MainActivity : Activity() {
     private fun generalSettings() {
         if(Telegram.accountId == 0L) { status.text = "Waiting for account information"; return }
         AlertDialog.Builder(this).setTitle("General settings")
-            .setItems(arrayOf("Manage pinned chats", "Manage hidden chats", "Privacy and account security", "Remote app launches", "Watch playback")) { _,index ->
+            .setItems(arrayOf("Manage pinned chats", "Manage hidden chats", "Privacy and account security", "Remote app launches", "Remote devices")) { _,index ->
                 when(index) { 0 -> manageChats(true); 1 -> manageChats(false); 2 -> privacyDialog(); 3 -> RemoteLaunch.showSettings(this); 4 -> RelayPlayback.settings(this) }
             }.setPositiveButton("Close",null).show()
     }
@@ -741,6 +741,7 @@ class MainActivity : Activity() {
         if(refresh) { stopPinLookup(); attemptedPinned.clear() }
         screen = "chats"; displayedChats = visibleChats(); clear("RELAY / chats", catalogStatus(displayedChats.size))
         action("Refresh") { showChats(true) }; action("More chats") { chatLimit += 100; showChats(true) }
+        if(PlayerActivity.supportsGestures(this)) action("Relay Remote") { startActivity(android.content.Intent(this,RemoteActivity::class.java)) }
         action("Continue watching") { historyMenu(true) }; action("History") { historyMenu() }; action("General settings") { generalSettings() }; action("Manage chats") { manageChatsMenu() }; action("Playback settings") { playbackOverlays() }; action("Clean media cache") { cleanMediaCache() }; action("Updates") { updater.menu() }
         action("Reconnect") { Telegram.reconnect(); if (!busy) showChats(true) else status.text = "[TDLib] Reconnecting…" }
         action("Logout") { AlertDialog.Builder(this).setMessage("Log out of this Telegram session? You can also revoke access in the official Telegram app under Settings > Devices. Local account history and Saved Messages documents are not automatically erased.").setNegativeButton("Cancel",null).setPositiveButton("Logout") { _,_ -> Telegram.authorize(TdApi.LogOut()) }.show() }

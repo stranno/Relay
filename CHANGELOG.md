@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0 — Relay Remote preview
+
+- Pair up to eight local controllers, retaining the existing watch. Control TV playback, supported tracks, position, chapters and speed from Android.
+- Wake waiting reads on matching TDLib file updates and retain the polling fallback.
+
 ## 0.1.31 — Catalog and history
 
 - Add Continue watching and natural file ordering. Reuse account-scoped history snapshots and catalog identity indexes.

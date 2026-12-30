@@ -42,7 +42,7 @@ player-session binding for changes. Track menus also require the same kind,
 revision and current supported Media3 groups and selection. Only text tracks
 can be disabled. The track list is paged in batches of 24. No app launching through this endpoint,
 arbitrary intents, shell operations, content or Telegram account access. The
-listener stops with its owning activity/player; one watch pairing per Relay
+listener stops with its owning activity/player; up to eight independent controllers per Relay
 installation. An adjacent network peer can still attempt denial-of-service.
 These mechanisms have host logic tests, not an independent security audit or
 completed hardware validation.

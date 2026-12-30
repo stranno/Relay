@@ -236,3 +236,11 @@ Use **Playback settings → Playback defaults** to choose language tags and a su
 File settings take precedence over a recognized series in the same chat and topic, then the topic and global settings. Series matching uses the normalized title before the episode number across seasons. Use topic defaults for unnamed episodes. Direct History playback can restore a topic after the file has been opened from the catalog on this device. Rules and track descriptors are private to the local account and are not uploaded to Telegram.
 
 Regional Matroska tags take precedence over Spanish name hints. Generic Spanish can match either preference. Explicit Spain and Latin America tags do not substitute for each other. Missing audio falls back to Media3. Missing requested subtitles stay off. The selector checks supported tracks, roles, label, channels and codec before using the previous ordinal as a tie breaker. Identical unlabelled tracks may require manual selection.
+
+### Relay Remote (preview)
+
+1. On the TV, open **General settings → Remote devices → Pair a device**. Note the slot number for revocation.
+2. On the phone, open **Relay Remote → Pair a TV** on the same trusted private network. Enter the displayed IPv4 address, 16 fingerprint characters and PIN. The app verifies the prefix before sending the PIN and pins the full public key for future connections.
+3. Start playback on the TV. Select its address on the phone and **Connect**. Use play/pause, chapters, tracks, seeking or speed. The TV listener only runs during pairing and playback. Refresh after an episode change if the connection drops.
+
+Use **Forget TV** on the phone and revoke the corresponding device on the TV to unpair. Eight slots are available. An existing REmote Watch uses slot 1. All paired controllers have playback access. Neither Telegram credentials nor media contents pass through this channel.

@@ -53,20 +53,41 @@ public final class RelayPlayback {
     private static SharedPreferences prefs(Context context) {
         return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
+    private static final int LIMIT = 8;
+    private static String slot(int i) { return i == 0 ? "token_hash" : "device_" + i; }
+    private static int find(Context context, String hash) {
+        SharedPreferences store = prefs(context);
+        for (int i = 0; i < LIMIT; i++) {
+            String saved = store.getString(slot(i), null);
+            if (hash == null ? saved == null : PlaybackWire.equalSecret(saved, hash)) return i;
+        }
+        return -1;
+    }
     private static boolean paired(Context context) {
-        return PlaybackWire.isToken(prefs(context).getString("token_hash", null));
+        for (int i = 0; i < LIMIT; i++)
+            if (PlaybackWire.isToken(prefs(context).getString(slot(i), null))) return true;
+        return false;
     }
     public static void settings(Activity activity) {
-        new AlertDialog.Builder(activity).setTitle("Watch playback")
-                .setItems(new String[]{paired(activity) ? "Pair / replace watch" : "Pair watch",
-                        "Revoke watch access"}, (dialog, index) -> {
-                    if (index == 0) pair(activity);
-                    else new AlertDialog.Builder(activity).setTitle("Revoke watch access?")
-                            .setMessage("Stop sharing playback and invalidate the paired watch.")
+        java.util.List<String> labels = new java.util.ArrayList<>();
+        java.util.List<Integer> slots = new java.util.ArrayList<>();
+        if (find(activity, null) >= 0) { labels.add("Pair a device"); slots.add(-1); }
+        for (int i = 0; i < LIMIT; i++) {
+            if (prefs(activity).contains(slot(i))) {
+                labels.add("Revoke device " + (i + 1));
+                slots.add(i);
+            }
+        }
+        new AlertDialog.Builder(activity).setTitle("Remote devices")
+                .setItems(labels.toArray(new String[0]), (dialog, index) -> {
+                    int number = slots.get(index);
+                    if (number < 0) pair(activity);
+                    else new AlertDialog.Builder(activity).setTitle("Revoke device " + (number + 1) + "?")
+                            .setMessage("Stop sharing playback with this device.")
                             .setNegativeButton("Cancel", null)
                             .setPositiveButton("Revoke", (d, w) -> {
-                                prefs(activity).edit().remove("token_hash").apply();
                                 closePairing();
+                                prefs(activity).edit().remove(slot(number)).apply();
                             }).show();
                 }).setPositiveButton("Close", null).show();
     }
@@ -76,7 +97,7 @@ public final class RelayPlayback {
         String pin = PlaybackWire.pin();
         Session session = new Session(activity, pin, null, null);
         pairing = session;
-        AlertDialog dialog = new AlertDialog.Builder(activity).setTitle("Pair REmote Watch")
+        AlertDialog dialog = new AlertDialog.Builder(activity).setTitle("Pair a device")
                 .setMessage("Preparing local secure connection…")
                 .setPositiveButton("Close", null).create();
         pairingDialog = dialog;
@@ -86,7 +107,7 @@ public final class RelayPlayback {
         dialog.show();
         session.ready = fingerprint -> {
             if (pairing == session && dialog.isShowing()) {
-                dialog.setMessage("On the watch: Relay → Pair watch.\n\nCompare this fingerprint:\n"
+                dialog.setMessage("Device " + (find(activity,null) + 1) + " · " + session.address + "\nOpen Relay Remote or REmote Watch.\n\nCompare this fingerprint:\n"
                         + PlaybackWire.fingerprintDisplay(fingerprint)
                         + "\n\nPIN: " + pin + "\n\nExpires in 2 minutes.");
             }
@@ -175,7 +196,8 @@ public final class RelayPlayback {
         private final AtomicReference<long[]> chapters;
         private final String pin;
         private final String playbackId = PlaybackWire.randomHex(8);
-        private final WatchTracks tracks = new WatchTracks();
+        private String address;
+        private final java.util.Map<String,WatchTracks> menus = new java.util.HashMap<>();
         private final long expires = SystemClock.elapsedRealtime() + PAIR_MS;
         private volatile boolean closed;
         private volatile SSLServerSocket server;
@@ -203,6 +225,7 @@ public final class RelayPlayback {
         private void listen() {
             try {
                 InetAddress local = localAddress(context);
+                address = local.getHostAddress();
                 KeyStore store = identity();
                 PrivateKey key = (PrivateKey) store.getKey(ALIAS, null);
                 X509Certificate cert = (X509Certificate) store.getCertificate(ALIAS);
@@ -233,7 +256,7 @@ public final class RelayPlayback {
                                 String response = handle(PlaybackWire.read(connection.getInputStream()));
                                 PlaybackWire.write(connection.getOutputStream(), response);
                                 if (pin != null && (response.startsWith("RWP1 TOKEN ") || attempts <= 0)) {
-                                    notifyMain(attempts <= 0 ? "Too many attempts. Close and pair again." : "Watch paired. Start playback.");
+                                    notifyMain(attempts <= 0 ? "Too many attempts. Close and pair again." : "Device paired. Start playback.");
                                     break;
                                 }
                             } finally { MAIN.removeCallbacks(deadline); }
@@ -263,14 +286,14 @@ public final class RelayPlayback {
                     attempts--; return PlaybackWire.error("PIN");
                 }
                 String token = PlaybackWire.randomHex(32);
-                // Replace a previous pairing only on a successful, explicit pairing.
-                if (!prefs(context).edit().putString("token_hash", PlaybackWire.tokenHash(token)).commit())
+                int free = find(context, null);
+                if (free < 0 || closed) return PlaybackWire.error("BUSY");
+                if (!prefs(context).edit().putString(slot(free), PlaybackWire.tokenHash(token)).commit())
                     return PlaybackWire.error("BUSY");
                 return PlaybackWire.tokenResponse(token);
             }
             if (f.length < 3 || !PlaybackWire.isToken(f[2]) ||
-                    !PlaybackWire.equalSecret(prefs(context).getString("token_hash", null),
-                            PlaybackWire.tokenHash(f[2]))) return PlaybackWire.error("AUTH");
+                    find(context, PlaybackWire.tokenHash(f[2])) < 0) return PlaybackWire.error("AUTH");
             if (player == null) return PlaybackWire.error("NO_PLAYER");
             FutureTask<String> task = new FutureTask<>(() -> onPlayer(f));
             MAIN.post(task);
@@ -296,18 +319,36 @@ public final class RelayPlayback {
         private String onPlayer(String[] request) {
             if (closed) return PlaybackWire.error("NO_PLAYER");
             // Recheck local authorization on the main thread immediately before acting.
+            String hash;
             try {
-                if (!PlaybackWire.equalSecret(prefs(context).getString("token_hash", null),
-                        PlaybackWire.tokenHash(request[2]))) return PlaybackWire.error("AUTH");
+                hash = PlaybackWire.tokenHash(request[2]);
+                if (find(context, hash) < 0) return PlaybackWire.error("AUTH");
             } catch (Exception error) { return PlaybackWire.error("AUTH"); }
             String verb = request[1];
             if ("STATE".equals(verb) && request.length == 3) return snapshot().encode();
             if (request.length < 4 || !playbackId.equals(request[3])) return PlaybackWire.error("STALE");
             if ("TRACKS".equals(verb) || "SELECT".equals(verb)) {
+                WatchTracks tracks = menus.computeIfAbsent(hash, ignored -> new WatchTracks());
                 String response = tracks.handle(player, request);
                 return response == null ? snapshot().encode() : response;
             }
-            if (("PLAY".equals(verb) || "PAUSE".equals(verb)) && request.length == 4 &&
+            if ("CAPS".equals(verb) && request.length == 4)
+                return "RWP1 CAPS " + playbackId + " SEEK SPEED";
+            if ("SEEK".equals(verb) && request.length == 5) {
+                PlaybackWire.Snapshot current = snapshot();
+                try {
+                    long target = Long.parseLong(request[4]);
+                    if (!current.seekable || target < 0 || target > current.durationMs) return PlaybackWire.error("BUSY");
+                    player.seekTo(target);
+                } catch (NumberFormatException e) { return PlaybackWire.error("BUSY"); }
+            } else if ("SPEED".equals(verb) && request.length == 5 &&
+                    player.isCommandAvailable(Player.COMMAND_SET_SPEED_AND_PITCH)) {
+                try {
+                    int rate = Integer.parseInt(request[4]);
+                    if (rate < 500 || rate > 2000) return PlaybackWire.error("BUSY");
+                    player.setPlaybackSpeed(rate / 1000f);
+                } catch (NumberFormatException e) { return PlaybackWire.error("BUSY"); }
+            } else if (("PLAY".equals(verb) || "PAUSE".equals(verb)) && request.length == 4 &&
                     player.isCommandAvailable(Player.COMMAND_PLAY_PAUSE)) {
                 if ("PLAY".equals(verb)) player.play(); else player.pause();
             } else if ("CHAPTER".equals(verb) && request.length == 5) {
