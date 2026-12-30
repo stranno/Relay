@@ -161,8 +161,12 @@ class MainActivity : Activity() {
     private fun generalSettings() {
         if(Telegram.accountId == 0L) { status.text = "Waiting for account information"; return }
         AlertDialog.Builder(this).setTitle("General settings")
-            .setItems(arrayOf("Manage pinned chats", "Manage hidden chats", "Privacy and account security", "Remote app launches", "Remote devices")) { _,index ->
-                when(index) { 0 -> manageChats(true); 1 -> manageChats(false); 2 -> privacyDialog(); 3 -> RemoteLaunch.showSettings(this); 4 -> RelayPlayback.settings(this) }
+            .setItems(arrayOf("Manage pinned chats", "Manage hidden chats", "Privacy and account security", "Remote app launches", "Remote devices", "Last playback statistics")) { _,index ->
+                when(index) { 0 -> manageChats(true); 1 -> manageChats(false); 2 -> privacyDialog(); 3 -> RemoteLaunch.showSettings(this); 4 -> RelayPlayback.settings(this)
+                    5 -> AlertDialog.Builder(this).setTitle("Last playback statistics")
+                        .setMessage(PlaybackDiagnostics.lastSummary ?: "No playback in this session")
+                        .setPositiveButton("Close",null).show()
+                }
             }.setPositiveButton("Close",null).show()
     }
     private fun manageChatsMenu() {
@@ -742,6 +746,7 @@ class MainActivity : Activity() {
         screen = "chats"; displayedChats = visibleChats(); clear("RELAY / chats", catalogStatus(displayedChats.size))
         action("Refresh") { showChats(true) }; action("More chats") { chatLimit += 100; showChats(true) }
         if(PlayerActivity.supportsGestures(this)) action("Relay Remote") { startActivity(android.content.Intent(this,RemoteActivity::class.java)) }
+        action("Favorites") { favoritesMenu() }
         action("Continue watching") { historyMenu(true) }; action("History") { historyMenu() }; action("General settings") { generalSettings() }; action("Manage chats") { manageChatsMenu() }; action("Playback settings") { playbackOverlays() }; action("Clean media cache") { cleanMediaCache() }; action("Updates") { updater.menu() }
         action("Reconnect") { Telegram.reconnect(); if (!busy) showChats(true) else status.text = "[TDLib] Reconnecting…" }
         action("Logout") { AlertDialog.Builder(this).setMessage("Log out of this Telegram session? You can also revoke access in the official Telegram app under Settings > Devices. Local account history and Saved Messages documents are not automatically erased.").setNegativeButton("Cancel",null).setPositiveButton("Logout") { _,_ -> Telegram.authorize(TdApi.LogOut()) }.show() }
@@ -866,6 +871,16 @@ class MainActivity : Activity() {
             source.resolve(record.key,files) ?: error("Original media or multipart layout changed")
         }) { e -> if(Telegram.accountId == account) choose(e,fromStart,record.key) }
     }
+    private fun favoritesMenu() {
+        val account = Telegram.accountId
+        val bookmarks = Favorites(this,account)
+        val rows = bookmarks.entries()
+        if(rows.isEmpty()) { status.text = "Long-press a file to add a favorite"; return }
+        AlertDialog.Builder(this).setTitle("Favorites").setItems(rows.map { it.name }.toTypedArray()) { _,i ->
+            if(account == Telegram.accountId) mediaActions(rows[i].key,rows[i].name,null,rows[i])
+        }.show()
+    }
+
     private fun mediaActions(key: String, name: String, entry: MediaEntry?, record: HistoryRecord?) {
         val account = Telegram.accountId
         if(account == 0L || !Telegram.isReady()) return
@@ -873,10 +888,20 @@ class MainActivity : Activity() {
             if(Telegram.accountId != account) return
             if(entry != null) choose(entry,fromStart,key) else record?.let { historyPlay(it,fromStart) }
         }
-        AlertDialog.Builder(this).setTitle(name).setItems(arrayOf("Resume playback","Play from beginning","Remove progress")) { _,index ->
+        val favorites = Favorites(this,account)
+        val source = entry?.let { e -> relay.core.HistorySource(entryChatId(e),e.files.map { it.messageId },e.files.map { it.size }) }
+            ?.takeIf { it.matches(key) } ?: record?.source
+        val actions = mutableListOf("Resume playback","Play from beginning","Remove progress")
+        if(favorites.contains(key)) actions.add("Remove favorite")
+        else if(source != null) actions.add("Add to favorites")
+        AlertDialog.Builder(this).setTitle(name).setItems(actions.toTypedArray()) { _,index ->
             when(index) {
                 0 -> open(false)
                 1 -> open(true)
+                3 -> if(Telegram.accountId == account) {
+                    if(favorites.contains(key)) favorites.remove(key)
+                    else if(source != null) favorites.save(key,name,source)
+                }
                 2 -> AlertDialog.Builder(this).setTitle("Remove progress?")
                     .setMessage("Reset the saved position and remove this entry from History. If enabled, the reset will synchronize to your other updated Relay devices. The Telegram files are not deleted.")
                     .setNegativeButton("Cancel",null).setPositiveButton("Remove") { _,_ ->

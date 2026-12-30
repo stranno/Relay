@@ -207,7 +207,22 @@ class PlaybackDiagnostics(context: Context, private val map: PieceMap, val head:
             append("Stalls ${stalls.count} · ${f(stalls.totalMs(now) / 1000.0)} s${if (stalls.active) " (active)" else ""}")
         }
     }
-    override fun close() { worker.shutdownNow() }
+    companion object {
+        var lastSummary: String? = null
+            private set
+    }
+    override fun close() {
+        worker.shutdownNow()
+        val end = sample
+        lastSummary = buildString {
+            appendLine("First frame ${ms(firstFrameMs)} ms")
+            appendLine("Stalls ${stalls.count} · ${stalls.totalMs(SystemClock.elapsedRealtime())} ms")
+            appendLine("Average app RX ${f(end.rx.averageMbps)} Mbps")
+            appendLine("Dropped frames $dropped · peak PSS ${end.peak?.div(1024) ?: "—"} MiB")
+            appendLine("Video $decoder")
+            append("Audio $audioDecoder")
+        }
+    }
     private fun supportLabel(support: Int): String = when (support) {
         C.FORMAT_HANDLED -> "supported"
         C.FORMAT_EXCEEDS_CAPABILITIES -> "exceeds capabilities"

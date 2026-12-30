@@ -2,6 +2,7 @@
 
 ## 0.2.0 — Relay Remote preview
 
+- Add local file favorites and a last-session diagnostics summary.
 - Pair up to eight local controllers, retaining the existing watch. Control TV playback, supported tracks, position, chapters and speed from Android.
 - Wake waiting reads on matching TDLib file updates and retain the polling fallback.
 
