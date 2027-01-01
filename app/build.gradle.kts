@@ -65,6 +65,6 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.6.1")
     implementation("androidx.media3:media3-decoder:1.6.1")
     compileOnly("org.checkerframework:checker-qual:3.13.0")
-    compileOnly("org.jetbrains.kotlin:kotlin-annotations-jvm:1.9.0")
+    compileOnly("org.jetbrains.kotlin:kotlin-annotations-jvm:2.5.0")
     implementation("com.google.zxing:core:3.5.4")
 }
