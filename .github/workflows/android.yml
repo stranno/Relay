@@ -23,7 +23,7 @@ jobs:
       - run: bash tests/remote-launch/run-host-checks.sh
       - run: bash tests/matroska/verify.sh
       - run: bash tests/history/verify.sh
-      - uses: android-actions/setup-android@v4.0.3
+      - uses: android-actions/setup-android@v4.0.4
         with:
           packages: platform-tools
       - run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1'
