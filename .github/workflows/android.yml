@@ -112,7 +112,7 @@ jobs:
           cat .relay-ffmpeg/BUILD-INFO.txt >> update-assets/DEPENDENCIES.txt
           python3 .github/scripts/update_manifest.py app/build/outputs/apk/release update-assets
           (cd update-assets && sha256sum --check SHA256SUMS.txt)
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: env.RELAY_VERIFIED_CERT_SHA256 != ''
         with:
           name: relay-update-assets
